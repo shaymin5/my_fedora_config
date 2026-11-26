@@ -174,6 +174,52 @@ def check_season_numbering(directory: str) -> list[str]:
     return errors
 
 
+def check_specials_folder_name(directory: str) -> list[str]:
+    """Specials must live under a folder named exactly ``Season 00``.
+
+    The skill's hard rule is that the specials season folder is named
+    ``Season 00``. ``Specials`` is only the label players display, so a
+    library that uses it would pass metadata checks but violate the layout
+    convention. Subfolders *inside* Season 00 are allowed.
+    """
+    errors = []
+    root_name = os.path.basename(os.path.normpath(directory))
+
+    for f in sorted(globmod.glob(os.path.join(directory, "**", "*.nfo"), recursive=True)):
+        rel = os.path.relpath(f, directory)
+        if rel == "tvshow.nfo":
+            continue
+        try:
+            root = ET.parse(f).getroot()
+        except ET.ParseError:
+            continue
+
+        season_elem = root.find("season")
+        if season_elem is None or season_elem.text is None:
+            continue
+        try:
+            season = int(season_elem.text)
+        except (ValueError, TypeError):
+            continue
+        if season != 0:
+            continue
+
+        # When the validated directory *is* Season 00, everything inside it
+        # (including nested OVA subfolders) is already in the right place.
+        if root_name == "Season 00":
+            continue
+
+        parts = os.path.normpath(rel).split(os.sep)
+        if len(parts) < 2 or parts[0] != "Season 00":
+            found = parts[0] if len(parts) > 1 else "the series root"
+            errors.append(
+                f"{rel}: specials must be stored under Season 00/ "
+                f"(found {found})"
+            )
+
+    return errors
+
+
 def check_airdate_format(directory: str) -> list[str]:
     """Validate YYYY-MM-DD format for aired dates."""
     errors = []
@@ -253,6 +299,7 @@ def main():
         ("NFO XML format", check_nfo_format(args.directory)),
         ("Title encoding", check_title_encoding(args.directory)),
         ("Season numbering", check_season_numbering(args.directory)),
+        ("Specials folder naming", check_specials_folder_name(args.directory)),
         ("Airdate format", check_airdate_format(args.directory)),
         ("Episode count", check_file_count(args.directory, args.tv_episodes, args.ova_episodes)),
     ]

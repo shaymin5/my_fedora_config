@@ -121,9 +121,42 @@ def test_video_container_support():
 
     print("PASS: video container support (MP4/M4V/MKV)")
 
+# Test 6: specials must live in Season 00
+def test_specials_folder_naming():
+    """Verify Specials/ is rejected and Season 00/ is accepted."""
+    import tempfile
+    import validate, generate_nfo
+
+    with tempfile.TemporaryDirectory() as d:
+        specials = os.path.join(d, "Specials")
+        os.makedirs(specials)
+        open(os.path.join(specials, "Show - S00E01.mkv"), "w").close()
+        generate_nfo.write_episode_nfo(specials, {
+            "basename": "Show - S00E01",
+            "title": "Special 1",
+            "season": 0,
+            "episode": 1,
+            "aired": "2021-01-01",
+        })
+
+        errors = validate.check_specials_folder_name(d)
+        assert any("Season 00" in e for e in errors), \
+            f"Specials/ should be rejected: {errors}"
+
+        season00 = os.path.join(d, "Season 00")
+        os.rename(specials, season00)
+        errors = validate.check_specials_folder_name(d)
+        assert errors == [], f"Season 00/ should be accepted: {errors}"
+
+        # Validating the Season 00 folder directly must also pass.
+        errors = validate.check_specials_folder_name(season00)
+        assert errors == [], f"Season 00/ root should be accepted: {errors}"
+
+    print("PASS: specials folder naming (Season 00)")
+
 if __name__ == '__main__':
     results = []
-    for name in ['test_wikitext_parsing', 'test_nfo_xml_generation', 'test_filename_matching', 'test_season_numbering', 'test_video_container_support']:
+    for name in ['test_wikitext_parsing', 'test_nfo_xml_generation', 'test_filename_matching', 'test_season_numbering', 'test_video_container_support', 'test_specials_folder_naming']:
         try:
             globals()[name]()
             results.append((name, True))

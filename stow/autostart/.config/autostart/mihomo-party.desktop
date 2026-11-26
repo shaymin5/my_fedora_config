@@ -7,6 +7,6 @@ Icon=mihomo-party
 StartupWMClass=mihomo-party
 GenericName=Proxy Client
 Comment=Clash Party
-MimeType=x-scheme-handler/clash;x-scheme-handler/mihomo;
+MimeType=application/x-clash-party-plugin;x-scheme-handler/clash;x-scheme-handler/mihomo;
 Keywords=proxy;clash;mihomo;vpn;
 Categories=Utility;

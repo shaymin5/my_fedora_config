@@ -28,6 +28,12 @@ description: |
 
 **核心原则**：用 `scripts/` 下的脚本处理确定性逻辑（解析、生成），LLM 只负责语义判断（找对 Wikipedia URL、区分 TV/OVA、映射文件名到集数）。这样极大减少 token 消耗。
 
+## 目录命名（硬性规则）
+
+- 正片季目录用 `Season 01/`、`Season 02/`……
+- **特典季目录固定为 `Season 00/`**：OVA、特别篇、SP、特典、映像特典都放这里。
+- 不要用 `Specials/`、`Special/`、`Season 0/` 作为目录名。`Specials` 只是 Jellyfin/Plex 界面里的显示名称，不是本 skill 使用的目录名。
+
 ## 流水线
 
 ### 步骤 1：扫描视频文件
@@ -150,7 +156,7 @@ echo '{"directory":"...","tvshow":{...},"episodes":[...]}' | uv run python scrip
 **规则**：
 - `mkv_basename` 是**视频文件的文件名**去掉扩展名后的部分——文件名是 MP4 也照用这个键（脚本自动加 `.nfo`）。该键名是历史遗留称呼，脚本同时接受 `media_basename` / `video_basename` / `basename`。
 - TV 正片 → `season=1`，OVA/特别篇 → `season=0`
-- TV 正片放 `Season 01/`，OVA/特别篇放 `Season 00/`；`tvshow.nfo` 放**剧集根目录**（与各季文件夹同级），不要放进季文件夹
+- TV 正片放 `Season 01/`，OVA/特别篇/SP/特典统一放 `Season 00/`（不要用 `Specials/`）；`tvshow.nfo` 放**剧集根目录**（与各季文件夹同级），不要放进季文件夹
 - OVA 在子目录中的，`mkv_basename` 要包含子目录路径（相对于 `directory`）
 - 文件名可能有变体（如 `[FLAC+AC3]` vs `[FLAC]`），确保 `mkv_basename` 与实际视频文件名匹配（建议用脚本从目录列表生成，避免手抄特殊字符如 `×`）
 
@@ -159,7 +165,7 @@ echo '{"directory":"...","tvshow":{...},"episodes":[...]}' | uv run python scrip
 - 如果需要让它在播放器里"插在正片某一话之间"（例如第 11.5 话显示在 S01E11 与 E12 之间），补上定位标签：
   - `displayseason` / `displayepisode`：Jellyfin/Kodi 会把它显示在指定季的指定话**之前**。11.5 话落在 E11 与 E12 之间 → `displayseason=1, displayepisode=12`。
   - `airsbefore_season` / `airsbefore_episode`：Jellyfin 原生特辑定位（需在图书馆设置里开启"把特辑显示在所属季"）。
-  - 这几个字段都是可选的，不填就只在 Specials 里显示。
+  - 这几个字段都是可选的，不填就只在 `Season 00/`（特典季）里显示。
 - 标签名以 Kodi/Jellyfin 官方文档为准：是 `displayepisode`（不是 `displayepicode`）。写错标签会被播放器直接忽略。
 - `displayepisode` 取值是**整数**（它表示"排在第几话之前"），不要写 `11.5` 这种小数。
 
@@ -201,6 +207,7 @@ uv run python scripts/validate.py <目录> --tv-episodes <N> --ova-episodes <N>
 6. **OVA 解析**：日语 Wikipedia 的 OVA 在独立章节，用 `* 『title』date` 格式，不在 `{{エピソードリスト}}` 模板中
 7. **标题清理**：`{{nobr|...}}`、`{{efn2|...}}`、`<br/>` 等 wiki 标记由 `parse_wikipedia.py` 自动处理
 8. **中文标题繁简**：中文维基常给繁体译名（如木棉花版），若资源与目录名是简体，转成简体后再写入 NFO，与媒体库显示习惯保持一致
+9. **特典目录必须叫 `Season 00`**：不要用 `Specials/` 或 `Season 0/`。`Season 00/` 是 Jellyfin/Plex 都稳定识别的最小公约数。
 
 ## 示例
 

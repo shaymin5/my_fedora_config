@@ -83,4 +83,4 @@ gf() {
         echo "$file"
 }
 
-alias dsh='npx @deepseek-ai/dsh web'
+alias dsh='npx @deepseek-ai/dsh@latest web'

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=pviewer
+Comment=本地插画图库浏览器
+Exec=/home/shaymin/.local/bin/pviewer
+Icon=pviewer
+Terminal=false
+Categories=Graphics;Viewer;
+Keywords=gallery;image;viewer;illustration;
+StartupNotify=true
