@@ -7,6 +7,7 @@ packages=(
     autostart
     bash
     fcitx5
+    fontconfig
     kitty
     mise
     niri

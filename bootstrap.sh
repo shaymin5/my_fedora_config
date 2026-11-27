@@ -18,6 +18,9 @@ bash $HOME/dotfiles/packages/dnf.sh
 # stow
 bash $HOME/dotfiles/script/stow.sh
 
+# 字体
+bash $HOME/dotfiles/script/fonts.sh
+
 # Flatpak
 bash $HOME/dotfiles/packages/flatpak.sh
 
