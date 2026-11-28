@@ -13,3 +13,6 @@ flatpak install flathub org.jellyfin.JellyfinDesktop -y
 flatpak install flathub com.github.taiko2k.tauonmb -y
 flatpak override --user --filesystem=/srv/media/music/ com.github.taiko2k.tauonmb
 flatpak override --user --filesystem=~/Music/ com.github.taiko2k.tauonmb
+
+# Obsidian
+flatpak install flathub md.obsidian.Obsidian -y

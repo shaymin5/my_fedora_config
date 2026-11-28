@@ -48,3 +48,7 @@ sudo dnf install sqlite sqlite-devel -y
 
 # bsdtar
 sudo dnf install bsdtar -y
+
+# syncthing
+sudo dnf install syncthing -y
+systemctl --user enable --now syncthing.service
