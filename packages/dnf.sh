@@ -18,7 +18,7 @@ sudo dnf install keyd -y
 # sudo dnf install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin -y
 
 # niri 桌面配套装备
-sudo dnf install niri fuzzel kitty swaybg maple-fonts -y
+sudo dnf install niri fuzzel kitty swaybg -y
 
 # stow
 sudo dnf install stow -y
