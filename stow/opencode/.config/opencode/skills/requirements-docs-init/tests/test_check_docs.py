@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -369,3 +370,96 @@ def test_main_rejects_missing_extra(tmp_path: Path, capsys: pytest.CaptureFixtur
     _minimal(tmp_path)
     assert mod.main(["--root", str(tmp_path), "--extra", "nope"]) == 2
     assert "不存在" in capsys.readouterr().err
+
+
+def test_path_token_with_whitespace_skipped(tmp_path: Path) -> None:
+    _base(tmp_path)
+    _write(tmp_path, "AGENTS.md", "见 `src/my file.py`。\n")
+    assert mod.check(tmp_path) == []
+
+
+def test_url_token_skipped(tmp_path: Path) -> None:
+    _base(tmp_path)
+    _write(tmp_path, "AGENTS.md", "见 `https://example.com/a.py`。\n")
+    assert mod.check(tmp_path) == []
+
+
+@pytest.mark.parametrize("char", "<>{}$*?=~")
+def test_placeholder_token_skipped(tmp_path: Path, char: str) -> None:
+    _base(tmp_path)
+    _write(tmp_path, "AGENTS.md", f"见 `src/{char}name.py`。\n")
+    assert mod.check(tmp_path) == []
+
+
+def test_path_line_token_skipped(tmp_path: Path) -> None:
+    _base(tmp_path)
+    _write(tmp_path, "AGENTS.md", "见 `src/app.py:12`。\n")
+    assert mod.check(tmp_path) == []
+
+
+def test_modified_ledger_not_path_checked(tmp_path: Path) -> None:
+    _base(tmp_path)
+    _write(tmp_path, "docs/requirements-modified.md", MODIFIED_OK.replace("`src/app.py`", "`src/not_yet.py`"))
+    assert mod.check(tmp_path) == []
+
+
+def test_modified_example_in_zero_volume_exempt(tmp_path: Path) -> None:
+    _base(tmp_path)
+    example = "### R9.9 — 示例条目\n\n- **类型**：重写\n\n"
+    _write(
+        tmp_path,
+        "docs/requirements-modified.md",
+        "## 0. 书写规则\n\n" + example + "## 未处理的变更 / 删除\n\n（无）\n",
+    )
+    assert mod.check(tmp_path) == []
+
+
+def test_modified_fields_checked_without_requirements(tmp_path: Path) -> None:
+    # 权威文档缺失时只跳过 ID 存在性；字段与类型仍要校验
+    _write(
+        tmp_path,
+        "docs/requirements-modified.md",
+        MODIFIED_OK.replace("### R1.2 —", "### R6.6 —")
+        .replace("**类型**：修改", "**类型**：重写")
+        .replace("- **待处理实现位置**：`src/app.py`\n", ""),
+    )
+    problems = mod.check(tmp_path)
+    assert any("待处理实现位置" in p.message for p in problems)
+    assert any("类型" in p.message for p in problems)
+    assert not any("ID 在" in p.message for p in problems)
+
+
+def test_extra_skips_hidden_and_ignored_dirs(tmp_path: Path) -> None:
+    _base(tmp_path)
+    _write(tmp_path, "node_modules/y.py", "# 见 R9.9\n")
+    _write(tmp_path, ".hidden/x.py", "# 见 R9.9\n")
+    assert mod.check(tmp_path, extra=(".",)) == []
+
+
+def test_good_fixture_passes() -> None:
+    assert mod.check(SKILL_DIR / "fixtures" / "good") == []
+
+
+def test_good_fixture_passes_with_sources() -> None:
+    assert mod.check(SKILL_DIR / "fixtures" / "good", sources=(".py",)) == []
+
+
+EXPECTED_BAD = (
+    "目录", "重复", "R9.9", "R1.2", "R7.7", "✔ 完成",
+    "用户确认", "待处理实现位置", "R6.6", "src/missing.py", "visual-design-status.md",
+)
+
+
+def test_bad_fixture_reports_every_rule() -> None:
+    problems = mod.check(SKILL_DIR / "fixtures" / "bad")
+    blob = "\n".join(f"{p.path}: {p.line}: {p.message}" for p in problems)
+    for expected in EXPECTED_BAD:
+        assert expected in blob, expected
+
+
+def test_bad_fixture_cli_exit_code() -> None:
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--root", str(SKILL_DIR / "fixtures" / "bad")],
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 1

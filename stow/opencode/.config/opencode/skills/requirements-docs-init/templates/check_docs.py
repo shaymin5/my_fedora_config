@@ -101,6 +101,7 @@ _STATUS_ENTRY = re.compile(r"^- \*\*(R|V)([0-9]+(?:\.[0-9]+)*)\s+(.*?)\*\*\s*—
 _MODIFIED_ENTRY = re.compile(r"^###\s+R([0-9]+(?:\.[0-9]+)*)(?:\s|$)")
 _ID_REF = re.compile(r"(?<![A-Za-z])(R|V)([0-9]+(?:\.[0-9]+)*)")
 _BACKTICK = re.compile(r"`([^`]+)`")
+_PATH_LINE_SUFFIX = re.compile(r":[0-9]+$")
 
 
 @dataclass(frozen=True)
@@ -373,16 +374,18 @@ def _suffixes(sources: Sequence[str]) -> tuple[str, ...]:
     return tuple(suffix if suffix.startswith(".") else f".{suffix}" for suffix in sources if suffix)
 
 
-def _source_files(root: Path, suffixes: Sequence[str]) -> list[Path]:
-    if not suffixes:
-        return []
+def _walk_files(root: Path) -> list[Path]:
     files: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(name for name in dirnames if name not in SKIP_DIRS and not name.startswith("."))
-        files.extend(
-            Path(dirpath) / name for name in sorted(filenames) if name.endswith(tuple(suffixes))
-        )
+        files.extend(Path(dirpath) / name for name in sorted(filenames))
     return files
+
+
+def _source_files(root: Path, suffixes: Sequence[str]) -> list[Path]:
+    if not suffixes:
+        return []
+    return [path for path in _walk_files(root) if path.name.endswith(tuple(suffixes))]
 
 
 def _extra_files(root: Path, extra: Sequence[str]) -> list[Path]:
@@ -390,7 +393,7 @@ def _extra_files(root: Path, extra: Sequence[str]) -> list[Path]:
     for name in extra:
         path = root / name
         if path.is_dir():
-            files.extend(sorted(candidate for candidate in path.rglob("*") if candidate.is_file()))
+            files.extend(sorted(_walk_files(path)))
         elif path.is_file():
             files.append(path)
     return files
@@ -534,9 +537,10 @@ def _modified_field(block: str, field: str) -> str | None:
 
 
 def _check_modified(root: Path, docs: Sequence[str]) -> list[Problem]:
-    if _REQUIREMENTS_MODIFIED not in docs or _REQUIREMENTS not in docs:
+    if _REQUIREMENTS_MODIFIED not in docs:
         return []
-    numbers = _numbers_with_lines(headings(_read(root, _REQUIREMENTS)))
+    # 权威文档缺失时由 missing_required_docs 报错；这里只跳过 ID 存在性，字段与类型照常校验
+    numbers = _numbers_with_lines(headings(_read(root, _REQUIREMENTS))) if _REQUIREMENTS in docs else {}
     problems: list[Problem] = []
     for entry_id, line, block in _modified_entries(_read(root, _REQUIREMENTS_MODIFIED)):
         for field in MODIFIED_FIELDS:
@@ -555,7 +559,7 @@ def _check_modified(root: Path, docs: Sequence[str]) -> list[Problem]:
                     f"变更台账条目类型非法：{kind}（{entry_id}；允许：{'、'.join(MODIFIED_TYPES)}）",
                 )
             )
-        elif kind == "修改" and entry_id[1:] not in numbers:
+        elif kind == "修改" and _REQUIREMENTS in docs and entry_id[1:] not in numbers:
             problems.append(
                 Problem(
                     _REQUIREMENTS_MODIFIED,
@@ -569,19 +573,22 @@ def _check_modified(root: Path, docs: Sequence[str]) -> list[Problem]:
 def _is_checked_path_token(token: str) -> bool:
     if "/" not in token or not is_path_token(token):
         return False
-    if "://" in token or any(char.isspace() or char in _PLACEHOLDER_CHARS for char in token):
+    if "://" in token or _PATH_LINE_SUFFIX.search(token):
+        return False
+    if any(char.isspace() or char in _PLACEHOLDER_CHARS for char in token):
         return False
     return True
 
 
 def _check_paths(root: Path, docs: Sequence[str], extra: Sequence[Path]) -> list[Problem]:
-    texts: dict[str, str] = {name: _read(root, name) for name in docs}
+    # 变更台账记录尚未落地的改动，「待处理实现位置」本来可能还不存在，故不参与本检查
+    texts: dict[str, str] = {name: _read(root, name) for name in docs if name != _REQUIREMENTS_MODIFIED}
     for name in _PATH_DOCS:
         if (root / name).is_file():
             texts[name] = _read(root, name)
     for path in extra:
         name = _relative(root, path)
-        if name not in texts:
+        if name not in texts and name != _REQUIREMENTS_MODIFIED:
             text = _read_optional(path)
             if text is not None:
                 texts[name] = text
