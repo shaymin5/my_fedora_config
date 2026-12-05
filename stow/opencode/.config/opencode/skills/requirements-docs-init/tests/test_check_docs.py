@@ -194,6 +194,20 @@ def test_half_width_acceptance_colon_parsed() -> None:
     assert [e.acceptance for e in mod.status_entries(text, "R")] == ["手工验收", "手工验收（用户确认）"]
 
 
+def test_full_width_acceptance_field_wins_over_half_width(tmp_path: Path) -> None:
+    # 标题里先出现的半角「验收:」不得顶替真正的全角「验收：」字段；只有半角时同样要报
+    _minimal(tmp_path)
+    _write(
+        tmp_path,
+        "docs/requirements-status.md",
+        "- **R1.1 目标（验收:旧写法）** —— ✅ 已完成；实现 —；验收：手工验收\n"
+        "- **R1.2 范围** —— ✅ 已完成；实现 —；验收:手工验收\n",
+    )
+    reported = [p.message for p in mod.check(tmp_path) if "用户确认" in p.message]
+    assert any("R1.1" in message for message in reported)
+    assert any("R1.2" in message for message in reported)
+
+
 def test_missing_requirements_skips_dependent_checks(tmp_path: Path) -> None:
     # 权威文档缺失时由 missing_required_docs 报错，引用检查不刷屏
     _write(tmp_path, "AGENTS.md", "见 R1.1。\n")
