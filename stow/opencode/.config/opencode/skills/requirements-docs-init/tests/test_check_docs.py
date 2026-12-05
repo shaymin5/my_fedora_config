@@ -162,6 +162,38 @@ def test_manual_acceptance_with_confirmation_ok(tmp_path: Path) -> None:
     assert mod.check(tmp_path) == []
 
 
+def test_half_width_acceptance_colon_still_reported(tmp_path: Path) -> None:
+    # 半角冒号不能让「手工验收」逃过检查 7
+    _minimal(tmp_path)
+    _write(
+        tmp_path,
+        "docs/requirements-status.md",
+        OK_STATUS.replace("R1.1 目标** —— ⬜ 未开始；实现 —；验收 —。", "R1.1 目标** —— ✅ 已完成；实现 —；验收:手工验收"),
+    )
+    assert any("用户确认" in p.message for p in mod.check(tmp_path))
+
+
+def test_half_width_acceptance_colon_with_confirmation_ok(tmp_path: Path) -> None:
+    _minimal(tmp_path)
+    _write(
+        tmp_path,
+        "docs/requirements-status.md",
+        OK_STATUS.replace(
+            "R1.1 目标** —— ⬜ 未开始；实现 —；验收 —。",
+            "R1.1 目标** —— ✅ 已完成；实现 —；验收:手工验收（2026-12-05 用户确认）",
+        ),
+    )
+    assert mod.check(tmp_path) == []
+
+
+def test_half_width_acceptance_colon_parsed() -> None:
+    text = (
+        "- **R1.1 目标** —— ⬜ 未开始；验收:手工验收 备注：补充\n"
+        "- **R1.2 范围** —— ⬜ 未开始；验收：手工验收（用户确认）\n"
+    )
+    assert [e.acceptance for e in mod.status_entries(text, "R")] == ["手工验收", "手工验收（用户确认）"]
+
+
 def test_missing_requirements_skips_dependent_checks(tmp_path: Path) -> None:
     # 权威文档缺失时由 missing_required_docs 报错，引用检查不刷屏
     _write(tmp_path, "AGENTS.md", "见 R1.1。\n")

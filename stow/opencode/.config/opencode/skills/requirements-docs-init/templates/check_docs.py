@@ -246,10 +246,13 @@ def status_entries(text: str, prefix: str) -> list[StatusEntry]:
 
 
 def _acceptance(block: str) -> str:
-    marker = block.find("验收：")
-    if marker < 0:
+    # 半角冒号也认：否则「验收:手工验收」会解析成空验收，绕过「手工验收必须带用户确认」
+    found = [(block.find(marker), marker) for marker in ("验收：", "验收:")]
+    found = [item for item in found if item[0] >= 0]
+    if not found:
         return ""
-    rest = block[marker + len("验收：") :]
+    start, marker = min(found)
+    rest = block[start + len(marker) :]
     for stop in ("；", "备注："):
         position = rest.find(stop)
         if position >= 0:
