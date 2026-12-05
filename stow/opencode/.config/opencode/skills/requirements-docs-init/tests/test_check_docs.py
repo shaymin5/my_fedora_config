@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -29,6 +30,7 @@ def _load(path: Path, monkeypatch: pytest.MonkeyPatch | None = None) -> ModuleTy
 mod = _load(SCRIPT)
 
 REQ = "## 目录\n\n- [0. 文档说明](#0-文档说明)\n- [1. 产品概述](#1-产品概述)\n\n## 0. 文档说明\n\n### 0.1 目的\n\n## 1. 产品概述\n\n### 1.1 目标\n\n### 1.2 范围\n"
+TOC_ENTRIES = "- [0. 文档说明](#0-文档说明)\n- [1. 产品概述](#1-产品概述)"
 OK_STATUS = "- **R1.1 目标** —— ⬜ 未开始；实现 —；验收 —。\n- **R1.2 范围** —— ⬜ 未开始；实现 —；验收 —。\n"
 MODIFIED_EMPTY = "## 0. 书写规则\n\n## 未处理的变更 / 删除\n\n（无）\n"
 
@@ -56,6 +58,30 @@ def test_toc_mismatch_reported(tmp_path: Path) -> None:
     _write(tmp_path, "docs/requirements.md", REQ.replace("- [1. 产品概述](#1-产品概述)", "- [1. 旧标题](#1-旧标题)"))
     problems = mod.check(tmp_path)
     assert any(p.path == "docs/requirements.md" and "目录" in p.message for p in problems)
+
+
+@pytest.mark.parametrize(
+    "entries",
+    [
+        "- [0. 文档说明](#0-文档说明)   \n- [1. 产品概述](#1-产品概述)   ",
+        "  - [0. 文档说明](#0-文档说明)\n  - [1. 产品概述](#1-产品概述)",
+        "* [0. 文档说明](#0-文档说明)\n* [1. 产品概述](#1-产品概述)",
+        "+ [0. 文档说明](#0-文档说明)\n+ [1. 产品概述](#1-产品概述)",
+    ],
+    ids=["trailing-space", "indent", "star", "plus"],
+)
+def test_toc_entry_variants_accepted(tmp_path: Path, entries: str) -> None:
+    _minimal(tmp_path)
+    _write(tmp_path, "docs/requirements.md", REQ.replace(TOC_ENTRIES, entries))
+    assert mod.check(tmp_path) == []
+
+
+def test_toc_entry_with_empty_anchor_reported_as_unrecognized(tmp_path: Path) -> None:
+    # 条目在目录里但没被识别：必须说「无法识别」，不能只说目录项「（缺失）」
+    _minimal(tmp_path)
+    _write(tmp_path, "docs/requirements.md", REQ.replace("- [1. 产品概述](#1-产品概述)", "- [1. 产品概述](#)"))
+    problems = mod.check(tmp_path)
+    assert any(p.path == "docs/requirements.md" and "无法识别" in p.message and "(#)" in p.message for p in problems)
 
 
 def test_duplicate_section_number_reported(tmp_path: Path) -> None:
@@ -131,7 +157,34 @@ def test_leaf_without_status_reported(tmp_path: Path) -> None:
 def test_status_id_not_in_requirements_reported(tmp_path: Path) -> None:
     _minimal(tmp_path)
     _write(tmp_path, "docs/requirements-status.md", OK_STATUS + "- **R7.7 旧需求** —— ⬜ 未开始；实现 —；验收 —。\n")
-    assert any("R7.7" in p.message for p in mod.check(tmp_path))
+    # 「台账 ID 在」是检查 5 独有的措辞；只断言 R7.7 会被检查 3 的「引用不可解析：R7.7」满足
+    assert any(p.path == "docs/requirements-status.md" and "台账 ID 在" in p.message and "R7.7" in p.message for p in mod.check(tmp_path))
+
+
+STATUS_EXAMPLE_ROW = "- **R9.9 示例行** —— ✅ 已完成；实现 —；验收：手工验收。\n"
+
+
+def test_status_example_row_in_zero_volume_exempt(tmp_path: Path) -> None:
+    # 台账 0. 卷正是写「一行式格式」示例的地方，示例行不参与任何台账检查
+    _minimal(tmp_path)
+    _write(
+        tmp_path,
+        "docs/requirements-status.md",
+        "# 需求状态台账\n\n## 0. 书写规则\n\n" + STATUS_EXAMPLE_ROW + "\n## 1. 产品概述\n\n" + OK_STATUS,
+    )
+    assert mod.check(tmp_path) == []
+
+
+def test_status_example_row_outside_zero_volume_reported(tmp_path: Path) -> None:
+    _minimal(tmp_path)
+    _write(
+        tmp_path,
+        "docs/requirements-status.md",
+        "# 需求状态台账\n\n## 1. 产品概述\n\n" + STATUS_EXAMPLE_ROW + OK_STATUS,
+    )
+    messages = [p.message for p in mod.check(tmp_path)]
+    assert any("台账 ID 在" in message and "R9.9" in message for message in messages)
+    assert any("用户确认" in message and "R9.9" in message for message in messages)
 
 
 def test_invalid_status_value_reported(tmp_path: Path) -> None:
@@ -330,6 +383,17 @@ def test_visual_pair_missing_status_reported(tmp_path: Path) -> None:
     assert any("visual-design-status.md" in p.message for p in mod.check(tmp_path))
 
 
+def test_visual_pair_missing_design_reported(tmp_path: Path) -> None:
+    # 反向分支：台账在、权威文档缺
+    _base(tmp_path)
+    _write(tmp_path, "docs/visual-design-status.md", "## 0. 书写规则\n\n（无）\n")
+    problems = mod.check(tmp_path)
+    assert [(p.path, p.message) for p in problems] == [
+        ("docs/visual-design.md", "视觉层文件必须成对出现：缺少 docs/visual-design.md")
+    ]
+    assert mod.check(tmp_path, visual=False) == []
+
+
 def test_no_visual_flag_skips(tmp_path: Path) -> None:
     _base(tmp_path)
     _write(tmp_path, "docs/visual-design.md", VISUAL_MIN)
@@ -347,6 +411,28 @@ def test_sources_flag_scans_code(tmp_path: Path) -> None:
     _write(tmp_path, "src/other.py", "# 见 R9.9\n")
     assert mod.check(tmp_path) == []
     assert any(p.path == "src/other.py" and "R9.9" in p.message for p in mod.check(tmp_path, sources=(".py",)))
+
+
+def test_main_sources_flag_wiring(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # argparse 接线：逗号拆分 + 前导点归一化都要生效
+    _base(tmp_path)
+    _write(tmp_path, "src/other.py", "# 见 R9.9\n")
+    _write(tmp_path, "src/other.ts", "// 见 R8.8\n")
+    assert mod.main(["--root", str(tmp_path)]) == 0
+    assert "OK" in capsys.readouterr().out
+    assert mod.main(["--root", str(tmp_path), "--sources", "py, .ts"]) == 1
+    out = capsys.readouterr().out
+    assert "src/other.py: 1: 引用不可解析：R9.9" in out
+    assert "src/other.ts: 1: 引用不可解析：R8.8" in out
+
+
+def test_main_no_visual_flag_wiring(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _base(tmp_path)
+    _write(tmp_path, "docs/visual-design.md", VISUAL_MIN)
+    assert mod.main(["--root", str(tmp_path)]) == 1
+    assert "docs/visual-design-status.md: 0: 视觉层文件必须成对出现" in capsys.readouterr().out
+    assert mod.main(["--root", str(tmp_path), "--no-visual"]) == 0
+    assert "OK" in capsys.readouterr().out
 
 
 def test_empty_requirements_reported(tmp_path: Path) -> None:
@@ -407,6 +493,39 @@ def test_bom_does_not_hide_first_heading(tmp_path: Path) -> None:
     assert mod.check(tmp_path) == []
 
 
+def test_non_utf8_root_doc_reported_once(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # GBK 编码的 AGENTS.md 在中文项目里很常见：必须报一条可读的问题，不能抛 UnicodeDecodeError
+    _minimal(tmp_path)
+    (tmp_path / "AGENTS.md").write_bytes("见 R1.1 与 `src/app.py`。\n".encode("gbk"))
+    problems = mod.check(tmp_path)
+    assert [(p.path, p.line) for p in problems] == [("AGENTS.md", 0)]
+    assert "无法读取" in problems[0].message
+    assert mod.main(["--root", str(tmp_path)]) == 1
+    assert capsys.readouterr().out.splitlines() == [f"AGENTS.md: 0: {problems[0].message}"]
+
+
+def test_non_utf8_managed_doc_reported_and_dependents_skipped(tmp_path: Path) -> None:
+    _minimal(tmp_path)
+    (tmp_path / "docs/requirements.md").write_bytes(REQ.encode("gbk"))
+    problems = mod.check(tmp_path)
+    assert [(p.path, p.line) for p in problems] == [("docs/requirements.md", 0)]
+    assert "无法读取" in problems[0].message
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root 仍可读 chmod 0 的文件")
+def test_unreadable_managed_doc_reported_once(tmp_path: Path) -> None:
+    _minimal(tmp_path)
+    target = tmp_path / "docs/requirements.md"
+    target.chmod(0)
+    try:
+        problems = mod.check(tmp_path)
+        assert [(p.path, p.line) for p in problems] == [("docs/requirements.md", 0)]
+        assert "无法读取" in problems[0].message
+        assert mod.main(["--root", str(tmp_path)]) == 1
+    finally:
+        target.chmod(0o644)
+
+
 def test_main_rejects_missing_root(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert mod.main(["--root", str(tmp_path / "nope")]) == 2
     assert "不存在" in capsys.readouterr().err
@@ -441,6 +560,21 @@ def test_path_line_token_skipped(tmp_path: Path) -> None:
     _base(tmp_path)
     _write(tmp_path, "AGENTS.md", "见 `src/app.py:12`。\n")
     assert mod.check(tmp_path) == []
+
+
+@pytest.mark.parametrize("token", ["src/app.py:12-20", "src/app.py#L12", "src/app.py#L12-L20", "src/app.py#L12-20"])
+def test_path_line_range_and_anchor_tokens_check_base_path(tmp_path: Path, token: str) -> None:
+    # 行号区间与 GitHub 锚点是 AGENTS.md 引用代码位置的常见写法；剥掉后缀后校验基路径
+    _base(tmp_path)
+    _write(tmp_path, "AGENTS.md", f"见 `{token}`。\n")
+    assert mod.check(tmp_path) == []
+
+
+def test_missing_path_with_line_range_reported(tmp_path: Path) -> None:
+    _base(tmp_path)
+    _write(tmp_path, "AGENTS.md", "见 `src/missing.py:1-2`。\n")
+    problems = mod.check(tmp_path)
+    assert any(p.path == "AGENTS.md" and "反引号路径不存在：src/missing.py" in p.message for p in problems)
 
 
 def test_modified_ledger_not_path_checked(tmp_path: Path) -> None:
@@ -490,17 +624,26 @@ def test_good_fixture_passes_with_sources() -> None:
     assert mod.check(SKILL_DIR / "fixtures" / "good", sources=(".py",)) == []
 
 
-EXPECTED_BAD = (
-    "目录", "重复", "R9.9", "R1.2", "R7.7", "✔ 完成",
-    "用户确认", "待处理实现位置", "R6.6", "src/missing.py", "visual-design-status.md",
+EXPECTED_BAD: tuple[tuple[str, str], ...] = (
+    ("docs/requirements.md", "目录与二级标题不一致"),
+    ("docs/visual-design.md", "节号重复：1.1"),
+    ("AGENTS.md", "引用不可解析：R9.9"),
+    ("docs/requirements.md", "叶子节缺少状态条目：R1.2"),
+    ("docs/requirements-status.md", "台账 ID 在 docs/requirements.md 中不存在：R7.7"),
+    ("docs/requirements-status.md", "状态取值非法：✔ 完成"),
+    ("docs/requirements-status.md", "验收含「手工」但缺少「用户确认」：R1.3"),
+    ("docs/requirements-modified.md", "变更台账条目缺少字段：待处理实现位置"),
+    ("docs/requirements-modified.md", "变更台账条目 ID 在 docs/requirements.md 中不存在：R6.6"),
+    ("AGENTS.md", "反引号路径不存在：src/missing.py"),
+    ("docs/visual-design-status.md", "视觉层文件必须成对出现"),
 )
 
 
 def test_bad_fixture_reports_every_rule() -> None:
+    # 每条断言绑定 (文件, 该规则独有的措辞)，别的检查报出同样 ID 也满足不了
     problems = mod.check(SKILL_DIR / "fixtures" / "bad")
-    blob = "\n".join(f"{p.path}: {p.line}: {p.message}" for p in problems)
-    for expected in EXPECTED_BAD:
-        assert expected in blob, expected
+    for path, marker in EXPECTED_BAD:
+        assert any(p.path == path and marker in p.message for p in problems), (path, marker)
 
 
 def test_bad_fixture_cli_exit_code() -> None:

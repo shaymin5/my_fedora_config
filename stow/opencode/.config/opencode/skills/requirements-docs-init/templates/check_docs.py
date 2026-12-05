@@ -95,13 +95,15 @@ _HEADING = re.compile(r"^(#{2,4})\s+(.+)$")
 _NUMBERED_TITLE = re.compile(r"^([0-9]+(?:\.[0-9]+)*)\.?\s+(.*)$")
 _H2 = re.compile(r"^##\s+(.+)$")
 _TOC_HEADING = re.compile(r"^##\s+目录$")
-_TOC_ENTRY = re.compile(r"^- \[(.+?)\]\(#.+?\)$")
+_TOC_ENTRY = re.compile(r"^[ \t]*[-*+][ \t]+\[(.+?)\]\(#([^)]+)\)[ \t]*$")
+# 目录区块里「像条目但没被识别」的行：带列表符号，或含 `](#`
+_TOC_ENTRY_LIKE = re.compile(r"^[ \t]*[-*+][ \t]|\]\(#")
 _ZERO_VOLUME = re.compile(r"^##\s+0\.")
 _STATUS_ENTRY = re.compile(r"^- \*\*(R|V)([0-9]+(?:\.[0-9]+)*)\s+(.*?)\*\*\s*——\s*(.+)$")
 _MODIFIED_ENTRY = re.compile(r"^###\s+R([0-9]+(?:\.[0-9]+)*)(?:\s|$)")
 _ID_REF = re.compile(r"(?<![A-Za-z])(R|V)([0-9]+(?:\.[0-9]+)*)")
 _BACKTICK = re.compile(r"`([^`]+)`")
-_PATH_LINE_SUFFIX = re.compile(r":[0-9]+$")
+_PATH_LINE_SUFFIX = re.compile(r"(?::[0-9]+(?:-[0-9]+)?|#L[0-9]+(?:-L?[0-9]+)?)$")
 
 
 @dataclass(frozen=True)
@@ -153,9 +155,11 @@ def headings(text: str) -> list[Heading]:
     return result
 
 
-def _toc_rows(text: str) -> list[tuple[str, int]]:
+def _toc_scan(text: str) -> tuple[list[tuple[str, int]], list[tuple[str, int]]]:
+    """返回 (已识别的目录条目, 像条目但无法识别的行)；两者都是 (文字, 行号)。"""
     lines = text.splitlines()
     rows: list[tuple[str, int]] = []
+    unrecognized: list[tuple[str, int]] = []
     for index, line in enumerate(lines):
         if _TOC_HEADING.match(line) is None:
             continue
@@ -165,7 +169,13 @@ def _toc_rows(text: str) -> list[tuple[str, int]]:
             entry = _TOC_ENTRY.match(candidate)
             if entry is not None:
                 rows.append((entry.group(1), line_no))
-    return rows
+            elif candidate.strip() and _TOC_ENTRY_LIKE.search(candidate):
+                unrecognized.append((candidate.strip(), line_no))
+    return rows, unrecognized
+
+
+def _toc_rows(text: str) -> list[tuple[str, int]]:
+    return _toc_scan(text)[0]
 
 
 def toc_entries(text: str) -> list[str]:
@@ -219,11 +229,13 @@ def exempt_lines(text: str) -> set[int]:
 
 def status_entries(text: str, prefix: str) -> list[StatusEntry]:
     lines = text.splitlines()
+    # `## 0.` 说明卷里的示例行不参与任何台账检查，与引用 / 路径检查的豁免口径一致
+    exempt = exempt_lines(text)
     entries: list[StatusEntry] = []
     index = 0
     while index < len(lines):
         match = _STATUS_ENTRY.match(lines[index])
-        if match is None or match.group(1) != prefix:
+        if match is None or match.group(1) != prefix or index + 1 in exempt:
             index += 1
             continue
         block = [lines[index]]
@@ -306,9 +318,11 @@ def missing_required_docs(root: Path) -> list[Problem]:
     ]
 
 
-def _read(root: Path, name: str) -> str:
-    # utf-8-sig：行首 BOM 不应让第一行的标题被漏读
-    return (root / name).read_text(encoding="utf-8-sig")
+def _read(root: Path, name: str) -> str | None:
+    # utf-8-sig：行首 BOM 不应让第一行的标题被漏读。
+    # 读不了（权限 / 非 UTF-8）时返回 None：不可读文件由 _unreadable_problem 统一报一条，
+    # 依赖它的检查把该文件当作不存在，绝不用 errors="replace" 制造假问题。
+    return _read_optional(root / name)
 
 
 def _read_optional(path: Path) -> str | None:
@@ -316,6 +330,14 @@ def _read_optional(path: Path) -> str | None:
         return path.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError):
         return None
+
+
+def _unreadable_problem(root: Path, name: str) -> Problem | None:
+    try:
+        (root / name).read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as error:
+        return Problem(name, 0, f"文件无法读取：{type(error).__name__}（{error}）")
+    return None
 
 
 def _relative(root: Path, path: Path) -> str:
@@ -331,8 +353,18 @@ def _check_toc(root: Path, docs: Sequence[str]) -> list[Problem]:
         if name not in _TOC_DOCS:
             continue
         text = _read(root, name)
-        toc = _toc_rows(text)
+        if text is None:
+            continue
+        toc, unrecognized = _toc_scan(text)
         titles = _h2_rows(text)
+        for raw, line_no in unrecognized:
+            problems.append(
+                Problem(
+                    name,
+                    line_no,
+                    f"目录条目无法识别：「{raw}」（应为 `- [<二级标题原文>](#<非空锚点>)`，其后不能再有文字）",
+                )
+            )
         if [item[0] for item in toc] == [item[0] for item in titles]:
             continue
         for index in range(max(len(toc), len(titles))):
@@ -354,8 +386,11 @@ def _check_toc(root: Path, docs: Sequence[str]) -> list[Problem]:
 def _check_duplicate_numbers(root: Path, docs: Sequence[str]) -> list[Problem]:
     problems: list[Problem] = []
     for name in docs:
+        text = _read(root, name)
+        if text is None:
+            continue
         seen: set[str] = set()
-        for heading in headings(_read(root, name)):
+        for heading in headings(text):
             if not heading.number:
                 continue
             if heading.number in seen:
@@ -408,10 +443,14 @@ def _reference_texts(
     texts: dict[str, str] = {}
     for name in docs:
         if name != _REQUIREMENTS_MODIFIED:
-            texts[name] = _read(root, name)
+            text = _read(root, name)
+            if text is not None:
+                texts[name] = text
     for name in ROOT_DOCS:
         if (root / name).is_file():
-            texts[name] = _read(root, name)
+            text = _read(root, name)
+            if text is not None:
+                texts[name] = text
     for path in (*_source_files(root, suffixes), *extra):
         name = _relative(root, path)
         # 变更台账的条目 ID 归检查 8 管（「删除」类型允许 ID 已不存在），这里不扫
@@ -428,8 +467,9 @@ def _check_id_refs(
 ) -> list[Problem]:
     known: dict[str, dict[str, int]] = {}
     for prefix, name in (("R", _REQUIREMENTS), ("V", _VISUAL_DESIGN)):
-        if name in docs:
-            known[prefix] = _numbers_with_lines(headings(_read(root, name)))
+        text = _read(root, name) if name in docs else None
+        if text is not None:
+            known[prefix] = _numbers_with_lines(headings(text))
     problems: list[Problem] = []
     for name, text in _reference_texts(root, docs, suffixes, extra):
         exempt = exempt_lines(text)
@@ -451,15 +491,21 @@ def _check_id_refs(
 
 
 def _ledgers(root: Path, docs: Sequence[str]) -> list[Ledger]:
-    candidates = (
+    ledgers: list[Ledger] = []
+    for authority, ledger, prefix in (
         (_REQUIREMENTS, _REQUIREMENTS_STATUS, "R"),
         (_VISUAL_DESIGN, _VISUAL_DESIGN_STATUS, "V"),
-    )
-    return [
-        Ledger(authority, ledger, prefix, headings(_read(root, authority)), status_entries(_read(root, ledger), prefix))
-        for authority, ledger, prefix in candidates
-        if authority in docs and ledger in docs
-    ]
+    ):
+        if authority not in docs or ledger not in docs:
+            continue
+        authority_text = _read(root, authority)
+        ledger_text = _read(root, ledger)
+        if authority_text is None or ledger_text is None:
+            continue
+        ledgers.append(
+            Ledger(authority, ledger, prefix, headings(authority_text), status_entries(ledger_text, prefix))
+        )
+    return ledgers
 
 
 def _check_leaf_status(ledgers: Sequence[Ledger]) -> list[Problem]:
@@ -542,10 +588,14 @@ def _modified_field(block: str, field: str) -> str | None:
 def _check_modified(root: Path, docs: Sequence[str]) -> list[Problem]:
     if _REQUIREMENTS_MODIFIED not in docs:
         return []
+    modified_text = _read(root, _REQUIREMENTS_MODIFIED)
+    if modified_text is None:
+        return []
     # 权威文档缺失时由 missing_required_docs 报错；这里只跳过 ID 存在性，字段与类型照常校验
-    numbers = _numbers_with_lines(headings(_read(root, _REQUIREMENTS))) if _REQUIREMENTS in docs else {}
+    authority_text = _read(root, _REQUIREMENTS) if _REQUIREMENTS in docs else None
+    numbers = _numbers_with_lines(headings(authority_text)) if authority_text is not None else {}
     problems: list[Problem] = []
-    for entry_id, line, block in _modified_entries(_read(root, _REQUIREMENTS_MODIFIED)):
+    for entry_id, line, block in _modified_entries(modified_text):
         for field in MODIFIED_FIELDS:
             if _modified_field(block, field) is None:
                 problems.append(
@@ -562,7 +612,7 @@ def _check_modified(root: Path, docs: Sequence[str]) -> list[Problem]:
                     f"变更台账条目类型非法：{kind}（{entry_id}；允许：{'、'.join(MODIFIED_TYPES)}）",
                 )
             )
-        elif kind == "修改" and _REQUIREMENTS in docs and entry_id[1:] not in numbers:
+        elif kind == "修改" and authority_text is not None and entry_id[1:] not in numbers:
             problems.append(
                 Problem(
                     _REQUIREMENTS_MODIFIED,
@@ -573,22 +623,35 @@ def _check_modified(root: Path, docs: Sequence[str]) -> list[Problem]:
     return problems
 
 
-def _is_checked_path_token(token: str) -> bool:
+def _checked_path_token(token: str) -> str | None:
+    """返回要校验存在性的路径（去掉行号 / GitHub 锚点后缀）；不该校验时返回 None。"""
     if "/" not in token or not is_path_token(token):
-        return False
-    if "://" in token or _PATH_LINE_SUFFIX.search(token):
-        return False
-    if any(char.isspace() or char in _PLACEHOLDER_CHARS for char in token):
-        return False
-    return True
+        return None
+    if "://" in token:
+        return None
+    match = _PATH_LINE_SUFFIX.search(token)
+    path = token[: match.start()] if match is not None else token
+    if "/" not in path or not is_path_token(path):
+        return None
+    if any(char.isspace() or char in _PLACEHOLDER_CHARS for char in path):
+        return None
+    return path
 
 
 def _check_paths(root: Path, docs: Sequence[str], extra: Sequence[Path]) -> list[Problem]:
     # 变更台账记录尚未落地的改动，「待处理实现位置」本来可能还不存在，故不参与本检查
-    texts: dict[str, str] = {name: _read(root, name) for name in docs if name != _REQUIREMENTS_MODIFIED}
+    texts: dict[str, str] = {}
+    for name in docs:
+        if name == _REQUIREMENTS_MODIFIED:
+            continue
+        text = _read(root, name)
+        if text is not None:
+            texts[name] = text
     for name in _PATH_DOCS:
         if (root / name).is_file():
-            texts[name] = _read(root, name)
+            text = _read(root, name)
+            if text is not None:
+                texts[name] = text
     for path in extra:
         name = _relative(root, path)
         if name not in texts and name != _REQUIREMENTS_MODIFIED:
@@ -599,14 +662,15 @@ def _check_paths(root: Path, docs: Sequence[str], extra: Sequence[Path]) -> list
     for name, text in texts.items():
         exempt = exempt_lines(text)
         for token, line in backticked_tokens(text):
-            if line in exempt or not _is_checked_path_token(token):
+            path = _checked_path_token(token)
+            if line in exempt or path is None:
                 continue
-            if token in OPTIONAL_DOCS or token in ALLOWLIST:
+            if token in OPTIONAL_DOCS or token in ALLOWLIST or path in OPTIONAL_DOCS or path in ALLOWLIST:
                 continue
-            candidates = (root / token, *(root / extra_root / token for extra_root in EXTRA_ROOTS))
+            candidates = (root / path, *(root / extra_root / path for extra_root in EXTRA_ROOTS))
             if any(candidate.exists() for candidate in candidates):
                 continue
-            problems.append(Problem(name, line, f"反引号路径不存在：{token}"))
+            problems.append(Problem(name, line, f"反引号路径不存在：{path}"))
     return problems
 
 
@@ -622,20 +686,30 @@ def _check_visual_pair(root: Path, visual: bool) -> list[Problem]:
 
 
 def _check_requirements_not_empty(root: Path, docs: Sequence[str]) -> list[Problem]:
-    if _REQUIREMENTS not in docs:
+    text = _read(root, _REQUIREMENTS) if _REQUIREMENTS in docs else None
+    if text is None:
         return []
-    if leaf_numbers(headings(_read(root, _REQUIREMENTS)), ("0.",)):
+    if leaf_numbers(headings(text), ("0.",)):
         return []
     return [Problem(_REQUIREMENTS, 0, "需求文档不得为空：至少要有一个非 0. 卷的叶子节")]
 
 
 def check(root: Path, sources: Sequence[str] = (), extra: Sequence[str] = (), visual: bool = True) -> list[Problem]:
-    docs = [name for name in MANAGED_DOCS if (root / name).is_file()]
+    present = [name for name in MANAGED_DOCS if (root / name).is_file()]
     if not visual:
-        docs = [name for name in docs if not name.startswith("docs/visual-design")]
+        present = [name for name in present if not name.startswith("docs/visual-design")]
+    # 扫描范围内读不了的文件各报一条，其余检查把它当作不存在
+    problems: list[Problem] = []
+    unreadable: set[str] = set()
+    for name in (*present, *(name for name in ROOT_DOCS if (root / name).is_file())):
+        problem = _unreadable_problem(root, name)
+        if problem is not None:
+            unreadable.add(name)
+            problems.append(problem)
+    docs = [name for name in present if name not in unreadable]
     suffixes = _suffixes(sources)
     extra_files = _extra_files(root, extra)
-    problems = _check_toc(root, docs)
+    problems.extend(_check_toc(root, docs))
     problems.extend(_check_duplicate_numbers(root, docs))
     problems.extend(_check_id_refs(root, docs, suffixes, extra_files, visual))
     ledgers = _ledgers(root, docs)
