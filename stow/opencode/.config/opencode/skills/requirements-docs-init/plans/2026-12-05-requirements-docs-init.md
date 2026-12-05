@@ -336,6 +336,7 @@ git commit -m "feat(requirements-docs-init): 引用可解析与状态台账检�
    - **不含 `/` 的 token 一律跳过**（避免 `bash`、`space.md` 这类误报）。
    - 候选位置 = `root / token` 与 `root / extra_root / token`（`extra_root` 来自 `EXTRA_ROOTS`）；任一存在即通过；token 在 `ALLOWLIST` 里也通过；token 属于 `OPTIONAL_DOCS`（可选文件，如 `docs/smoke-checklist.md`）时跳过；否则报错。
 10. 视觉层成对：`docs/visual-design.md` 与 `docs/visual-design-status.md` 必须同时存在或同时不存在；`visual=False`（`--no-visual`）时跳过本项，以及**所有针对 `docs/visual-design*.md` 的检查**（TOC、重复节号、叶子、状态、引用、路径）。
+11. 需求文档不得为空：`docs/requirements.md` 至少要有一个非 `0.` 卷的叶子节（`leaf_numbers(headings(...), ("0.",))` 非空）。理由：清空需求与台账后检查 1–7 会全部通过，守卫形同虚设。
 
 **扫描范围开关**
 
@@ -438,6 +439,13 @@ def test_sources_flag_scans_code(tmp_path: Path) -> None:
     _write(tmp_path, "src/other.py", "# 见 R9.9\n")
     assert mod.check(tmp_path) == []
     assert any(p.path == "src/other.py" and "R9.9" in p.message for p in mod.check(tmp_path, sources=(".py",)))
+
+
+def test_empty_requirements_reported(tmp_path: Path) -> None:
+    _base(tmp_path)
+    _write(tmp_path, "docs/requirements.md", "## 目录\n\n- [0. 文档说明](#0-文档说明)\n\n## 0. 文档说明\n\n### 0.1 目的\n")
+    _write(tmp_path, "docs/requirements-status.md", "")
+    assert any("叶子" in p.message or "空" in p.message for p in mod.check(tmp_path))
 
 
 def test_extra_path_is_scanned(tmp_path: Path) -> None:
