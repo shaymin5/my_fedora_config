@@ -226,7 +226,7 @@ git commit -m "feat(requirements-docs-init): 检查脚本骨架、解析工具�
 
 通用前置：任一权威文档或它的台账缺失时，依赖它的检查整体跳过（由 `missing_required_docs` 或检查 10 负责报错），避免在空项目上刷屏。
 
-3. R-ID / V-ID 引用可解析：范围 = 存在的受管文件 + 存在的 `ROOT_DOCS` + `extra` 指定的目标；`exempt_lines` 覆盖的行跳过。`R` 前缀的引用必须在 `docs/requirements.md` 的标题 number 集合里，`V` 前缀必须在 `docs/visual-design.md` 里（视觉层不存在时，`V` 引用一律报错）。
+3. R-ID / V-ID 引用可解析：范围 = 存在的受管文件 + 存在的 `ROOT_DOCS` + `extra` 指定的目标；`exempt_lines` 覆盖的行跳过。`R` 前缀的引用必须在 `docs/requirements.md` 的标题 number 集合里，`V` 前缀必须在 `docs/visual-design.md` 里（视觉层不存在时，`V` 引用一律报错）。**`docs/requirements-modified.md` 不参与本检查**——删除条目允许指向已不存在的 ID，其 ID 存在性由检查 8 负责。
 4. 叶子节必有状态：`leaf_numbers(headings(requirements.md), ("0.",))` 减去 `status_entries(requirements-status.md, "R")` 的 number 集合必须为空；视觉层存在时对 `visual-design.md` / `visual-design-status.md` 同样处理（跳过前缀 `("0.",)`）。`docs/smoke-checklist.md` 不参与叶子判定。**视觉层不完整（缺 `visual-design-status.md`）时，检查 4–7 的视觉部分整体跳过**，只由检查 10 报成对问题。
 5. 台账 ID 必须存在：`requirements-status.md` 的每个 R 条目 number 必须在 `requirements.md` 标题里；视觉同理。
 6. 状态取值合法：每条 `StatusEntry.status` 必须等于 `STATUS_VALUES` 之一。
@@ -336,11 +336,12 @@ git commit -m "feat(requirements-docs-init): 引用可解析与状态台账检�
    - **不含 `/` 的 token 一律跳过**（避免 `bash`、`space.md` 这类误报）。
    - 候选位置 = `root / token` 与 `root / extra_root / token`（`extra_root` 来自 `EXTRA_ROOTS`）；任一存在即通过；token 在 `ALLOWLIST` 里也通过；token 属于 `OPTIONAL_DOCS`（可选文件，如 `docs/smoke-checklist.md`）时跳过；否则报错。
 10. 视觉层成对：`docs/visual-design.md` 与 `docs/visual-design-status.md` 必须同时存在或同时不存在；`visual=False`（`--no-visual`）时跳过本项，以及**所有针对 `docs/visual-design*.md` 的检查**（TOC、重复节号、叶子、状态、引用、路径）。
-11. 需求文档不得为空：`docs/requirements.md` 至少要有一个非 `0.` 卷的叶子节（`leaf_numbers(headings(...), ("0.",))` 非空）。理由：清空需求与台账后检查 1–7 会全部通过，守卫形同虚设。
+11. 需求文档不得为空：`docs/requirements.md` 至少要有一个非 `0.` 卷的叶子节（`leaf_numbers(headings(...), ("0.",))` 非空）。`docs/requirements.md` 缺失时本项跳过（由 `missing_required_docs` 负责）。理由：清空需求与台账后检查 1–7 会全部通过，守卫形同虚设。
 
 **扫描范围开关**
 
 - `sources` 非空时：递归遍历 `root`，跳过 `SKIP_DIRS` 与隐藏目录，只读后缀在 `sources` 里的文件，对其做检查 3（引用可解析）。默认空 = 不扫源码。
+- 引用扫描（检查 3）跳过反引号内且 `is_path_token` 判定为路径的 token（如 `src/R2/x.py`、`docs/V2.md`），避免把路径里的 `R2` / `V2` 当成悬空引用。
 - `extra`：把指定路径（文件或目录）加入检查 3 与检查 9 的扫描范围。
 - 路径不存在时 `main()` 打印错误并返回 2。
 
@@ -591,7 +592,7 @@ git commit -m "test(requirements-docs-init): good/bad fixtures 与端到端自�
 **内容要求**
 
 - `requirements.md`：`## 目录` + `## 0. 文档说明`（`0.1 目的与权威性`、`0.2 编号约定（节号即 ID）`、`0.3 术语表`、`0.4 书写规则`）+ `## 1. 产品概述`（`1.1 项目目标`、`1.2 范围与非目标`，正文用 `<待填：...>` 占位）。**不含任何附录**；`0.4` 明确写「逐条验收标准即该条需求本身，不另列验收清单；验收方式 / 证据记录在 `docs/requirements-status.md`」「端到端冒烟清单若需要，单独放 `docs/smoke-checklist.md`」。
-- `requirements-status.md`：`## 0. 书写规则`（含五种状态取值、台账行格式、手工验收规则、只写当前有效状态）+ `## 1. 产品概述` 下 R1.1 / R1.2 两条 `⬜ 未开始`。
+- `requirements-status.md`：`## 0. 书写规则`（含五种状态取值、台账行格式、手工验收规则、只写当前有效状态）+ `## 1. 产品概述` 下 R1.1 / R1.2 两条 `⬜ 未开始`。**书写规则里不得出现字面的 `- **R…**` / `- **V…**` 示例条目行**（检查 4–7 会把它当成真实条目）；要举例就写字段说明，不要写完整条目行。验收字段必须用全角冒号 `验收：`，且「用户确认」要写在第一个 `；` 之前。
 - `requirements-modified.md`：`## 0. 书写规则`（条目格式、字段清单、删除豁免说明、只留未处理项）+ `## 未处理的变更 / 删除` + `（无）`。
 - `visual-design.md`：`## 目录` + `## 0. 文档说明`（`0.1 定位与权威性`、`0.2 编号约定（V-ID）`、`0.3 与需求文档 / 代码的关系`、`0.4 术语表`、`0.5 书写规则`）+ `## 1. 设计理念与风格` + `## 2. Design Tokens`（空表，表头 `Token | 值 | 用途`；写明「若项目有 token 的可执行实现，在此登记路径与校验方式（`` `<待填：token 实现路径>` ``）；没有则本表即唯一来源」）+ `## 3. 组件规范` + `## 4. 界面规则` + `## 5. 实现约束` + `## 6. 新增 UI 检查清单`。1–6 每个卷标题下只放 `<待填>` 占位段落、**不建数字子节**——这样卷标题本身就是叶子。
 - `visual-design-status.md`：`## 0. 书写规则` + `## 1.`–`## 6.` 各卷标题下一条 `- **V<卷号> <卷标题>** —— ⬜ 未开始；实现 —；验收 —。`（因为卷标题是叶子，检查 4 要求它们都有状态条目）。

@@ -143,7 +143,7 @@ pviewer 把它放在 `docs/requirements.md` 的附录 A。结论是**它应该�
 0. 三份核心文档必须存在（`docs/requirements.md`、`docs/requirements-status.md`、`docs/requirements-modified.md`）；缺失时各报一条（行号 0），并跳过依赖它们的检查，避免在空项目上刷屏。
 1. `requirements.md` / `visual-design.md` / `smoke-checklist.md`（若存在）的目录（TOC）与二级标题一致。
 2. 同一文档内节号不得重复。
-3. R-ID / V-ID 引用可解析（范围内文件；0.x 卷豁免）。
+3. R-ID / V-ID 引用可解析（范围内文件；0.x 卷豁免）。**例外**：`docs/requirements-modified.md` 的 ID 引用由检查 8 负责（删除条目允许指向已不存在的 ID），检查 3 不扫它。反引号内且形如路径的 token（如 `src/R2/x.py`、`docs/V2.md`）里的 ID 不算引用。
 4. 叶子需求节都有状态条目；叶子视觉节都有状态条目（视觉层存在时）。0.x 卷与冒烟清单不参与叶子判定。
 5. 状态台账里的每个 ID 都能在对应权威文档里找到。
 6. 状态取值在固定五种之内。
@@ -151,7 +151,7 @@ pviewer 把它放在 `docs/requirements.md` 的附录 A。结论是**它应该�
 8. 变更台账条目格式与字段齐全；类型为「修改」时 ID 必须存在，类型为「删除」时豁免。
 9. 反引号包裹的路径 token 必须存在。判定：固定后缀表，或含 `/` 且带后缀；解析：只按项目根，另允许脚本顶部常量 `EXTRA_ROOTS` / `ALLOWLIST` 由项目自行补充；含 `<>` 等占位符的 token 跳过；属于可选受管文件（`docs/smoke-checklist.md`）的 token 跳过；0.x 卷豁免。
 10. 视觉层文件必须成对出现。
-11. `docs/requirements.md` 至少要有一个非 `0.` 卷的叶子节（防止把需求清空后守卫仍然全绿）。
+11. `docs/requirements.md` 至少要有一个非 `0.` 卷的叶子节（防止把需求清空后守卫仍然全绿）。该文件缺失时由检查 0 负责，本项跳过。
 
 **不检查**：token 表与可执行实现的一致性（pviewer 靠专门测试做，通用脚本不做）。
 
