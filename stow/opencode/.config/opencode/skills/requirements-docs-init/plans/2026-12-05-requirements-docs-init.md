@@ -331,9 +331,9 @@ git commit -m "feat(requirements-docs-init): 引用可解析与状态台账检�
    - `类型` 的值必须是 `修改` 或 `删除`。
    - ID 存在性：`类型` 为 `修改` 时 ID 必须在 `requirements.md` 里；为 `删除` 时豁免。
 9. 反引号路径必须存在：
-   - 范围 = 存在的受管文件 + 存在的根级 `AGENTS.md` / `CLAUDE.md`；`exempt_lines` 覆盖的行跳过。
-   - token 含换行、空格、`://`，或含 `<>{}$*?=~` 任一字符 → 跳过。
-   - **不含 `/` 的 token 一律跳过**（避免 `bash`、`space.md` 这类误报）。
+   - 范围 = 存在的受管文件 + 存在的根级 `AGENTS.md` / `CLAUDE.md`；`exempt_lines` 覆盖的行跳过。**`docs/requirements-modified.md` 不参与**（它记录尚未落地的改动，「待处理实现位置」可能还不存在）。
+   - token 含换行、空格、`://`，或含 `<>{}$*?=~` 任一字符 → 跳过；`path:line` 形式（结尾 `:<数字>`，如 `src/app.py:42`）→ 跳过。
+   - **不含 `/` 的 token 一律跳过**（避免 `bash`、`space.md` 这类误报）；此外还要求 token 形如路径（`is_path_token`），避免 `CI/CD`、`A/B` 被当成路径。
    - 候选位置 = `root / token` 与 `root / extra_root / token`（`extra_root` 来自 `EXTRA_ROOTS`）；任一存在即通过；token 在 `ALLOWLIST` 里也通过；token 属于 `OPTIONAL_DOCS`（可选文件，如 `docs/smoke-checklist.md`）时跳过；否则报错。
 10. 视觉层成对：`docs/visual-design.md` 与 `docs/visual-design-status.md` 必须同时存在或同时不存在；`visual=False`（`--no-visual`）时跳过本项，以及**所有针对 `docs/visual-design*.md` 的检查**（TOC、重复节号、叶子、状态、引用、路径）。
 11. 需求文档不得为空：`docs/requirements.md` 至少要有一个非 `0.` 卷的叶子节（`leaf_numbers(headings(...), ("0.",))` 非空）。`docs/requirements.md` 缺失时本项跳过（由 `missing_required_docs` 负责）。理由：清空需求与台账后检查 1–7 会全部通过，守卫形同虚设。
@@ -511,7 +511,7 @@ git commit -m "feat(requirements-docs-init): 变更台账、路径、视觉成�
 | 7 手工验收缺确认 | 台账某条 `验收：手工验收` 无「用户确认」 | `用户确认` |
 | 8a 变更条目缺字段 | `### R1.1 — …` 条目缺 `待处理实现位置` | `待处理实现位置` |
 | 8b 修改但 ID 不存在 | `### R6.6 — …` 且 `类型：修改` | `R6.6` |
-| 9 路径不存在 | 提到 `` `src/missing.py` `` | `src/missing.py` |
+| 9 路径不存在 | `AGENTS.md` 提到 `` `src/missing.py` ``（放在仍参与路径检查的文件里，不要放进 `docs/requirements-modified.md`） | `src/missing.py` |
 | 10 视觉未成对 | 只有 `docs/visual-design.md`，没有 `docs/visual-design-status.md` | `visual-design-status.md` |
 
 重复节号放在 `visual-design.md`（而非 `requirements.md`），避免干扰需求侧的叶子 / 台账断言。
