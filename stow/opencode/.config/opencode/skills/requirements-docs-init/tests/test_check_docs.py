@@ -82,6 +82,21 @@ def test_toc_entry_with_empty_anchor_reported_as_unrecognized(tmp_path: Path) ->
     _write(tmp_path, "docs/requirements.md", REQ.replace("- [1. 产品概述](#1-产品概述)", "- [1. 产品概述](#)"))
     problems = mod.check(tmp_path)
     assert any(p.path == "docs/requirements.md" and "无法识别" in p.message and "(#)" in p.message for p in problems)
+    assert not any("不一致" in p.message for p in problems)
+
+
+def test_toc_prose_bullet_ignored(tmp_path: Path) -> None:
+    # 目录区块里的说明性列表不是条目，不该报「无法识别」
+    _minimal(tmp_path)
+    _write(tmp_path, "docs/requirements.md", REQ.replace(TOC_ENTRIES, TOC_ENTRIES + "\n- 说明：本目录按主题分组"))
+    assert mod.check(tmp_path) == []
+
+
+def test_toc_indented_sub_entry_ignored_for_comparison(tmp_path: Path) -> None:
+    # 与顶级条目相比缩进的条目是子条目，只与 H2 比对顶级条目
+    _minimal(tmp_path)
+    _write(tmp_path, "docs/requirements.md", REQ.replace(TOC_ENTRIES, TOC_ENTRIES + "\n  - [1.1 目标](#1-1-目标)"))
+    assert mod.check(tmp_path) == []
 
 
 def test_duplicate_section_number_reported(tmp_path: Path) -> None:
@@ -512,7 +527,7 @@ def test_non_utf8_managed_doc_reported_and_dependents_skipped(tmp_path: Path) ->
     assert "无法读取" in problems[0].message
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root 仍可读 chmod 0 的文件")
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="需要 POSIX 且非 root：root 仍可读 chmod 0 的文件")
 def test_unreadable_managed_doc_reported_once(tmp_path: Path) -> None:
     _minimal(tmp_path)
     target = tmp_path / "docs/requirements.md"

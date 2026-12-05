@@ -141,7 +141,7 @@ pviewer 把它放在 `docs/requirements.md` 的附录 A。结论是**它应该�
 **检查项**
 
 0. 三份核心文档必须存在（`docs/requirements.md`、`docs/requirements-status.md`、`docs/requirements-modified.md`）；缺失时各报一条（行号 0），并跳过依赖它们的检查，避免在空项目上刷屏。
-1. `requirements.md` / `visual-design.md` / `smoke-checklist.md`（若存在）的目录（TOC）与二级标题一致。
+1. `requirements.md` / `visual-design.md` / `smoke-checklist.md`（若存在）的目录（TOC）与二级标题一致。只比对**顶级条目**（与目录第一项缩进相同；更深的条目视为子条目，不参与比对）；目录区块里的说明性列表与散文不参与。像条目但无法识别的行单独报「目录条目无法识别」，此时不再附带派生的「不一致」消息。
 2. 同一文档内节号不得重复。
 3. R-ID / V-ID 引用可解析（范围内文件；0.x 卷豁免）。**例外**：`docs/requirements-modified.md` 的 ID 引用由检查 8 负责（删除条目允许指向已不存在的 ID），检查 3 不扫它。反引号内且形如路径的 token（如 `src/R2/x.py`、`docs/V2.md`）里的 ID 不算引用。
 4. 叶子需求节都有状态条目；叶子视觉节都有状态条目（视觉层存在时）。0.x 卷与冒烟清单不参与叶子判定。

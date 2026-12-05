@@ -95,9 +95,10 @@ _HEADING = re.compile(r"^(#{2,4})\s+(.+)$")
 _NUMBERED_TITLE = re.compile(r"^([0-9]+(?:\.[0-9]+)*)\.?\s+(.*)$")
 _H2 = re.compile(r"^##\s+(.+)$")
 _TOC_HEADING = re.compile(r"^##\s+目录$")
-_TOC_ENTRY = re.compile(r"^[ \t]*[-*+][ \t]+\[(.+?)\]\(#([^)]+)\)[ \t]*$")
-# 目录区块里「像条目但没被识别」的行：带列表符号，或含 `](#`
-_TOC_ENTRY_LIKE = re.compile(r"^[ \t]*[-*+][ \t]|\]\(#")
+_TOC_ENTRY = re.compile(r"^([ \t]*)[-*+][ \t]+\[(.+?)\]\(#([^)]+)\)[ \t]*$")
+# 目录区块里「像条目但没被识别」的行：带列表符号且紧跟方括号链接，或含 `](#`。
+# 说明性列表（`- 说明：…`）与普通散文不参与，避免误报。
+_TOC_ENTRY_LIKE = re.compile(r"^[ \t]*[-*+][ \t]+\[|\]\(#")
 _ZERO_VOLUME = re.compile(r"^##\s+0\.")
 _STATUS_ENTRY = re.compile(r"^- \*\*(R|V)([0-9]+(?:\.[0-9]+)*)\s+(.*?)\*\*\s*——\s*(.+)$")
 _MODIFIED_ENTRY = re.compile(r"^###\s+R([0-9]+(?:\.[0-9]+)*)(?:\s|$)")
@@ -155,10 +156,13 @@ def headings(text: str) -> list[Heading]:
     return result
 
 
-def _toc_scan(text: str) -> tuple[list[tuple[str, int]], list[tuple[str, int]]]:
-    """返回 (已识别的目录条目, 像条目但无法识别的行)；两者都是 (文字, 行号)。"""
+def _toc_scan(text: str) -> tuple[list[tuple[str, int, int]], list[tuple[str, int]]]:
+    """返回 (已识别的目录条目, 像条目但无法识别的行)。
+
+    条目是 (文字, 行号, 缩进宽度)；无法识别的行是 (文字, 行号)。
+    """
     lines = text.splitlines()
-    rows: list[tuple[str, int]] = []
+    rows: list[tuple[str, int, int]] = []
     unrecognized: list[tuple[str, int]] = []
     for index, line in enumerate(lines):
         if _TOC_HEADING.match(line) is None:
@@ -168,14 +172,14 @@ def _toc_scan(text: str) -> tuple[list[tuple[str, int]], list[tuple[str, int]]]:
                 break
             entry = _TOC_ENTRY.match(candidate)
             if entry is not None:
-                rows.append((entry.group(1), line_no))
+                rows.append((entry.group(2), line_no, len(entry.group(1).expandtabs(4))))
             elif candidate.strip() and _TOC_ENTRY_LIKE.search(candidate):
                 unrecognized.append((candidate.strip(), line_no))
     return rows, unrecognized
 
 
 def _toc_rows(text: str) -> list[tuple[str, int]]:
-    return _toc_scan(text)[0]
+    return [(title, line_no) for title, line_no, _indent in _toc_scan(text)[0]]
 
 
 def toc_entries(text: str) -> list[str]:
@@ -365,10 +369,16 @@ def _check_toc(root: Path, docs: Sequence[str]) -> list[Problem]:
                     f"目录条目无法识别：「{raw}」（应为 `- [<二级标题原文>](#<非空锚点>)`，其后不能再有文字）",
                 )
             )
-        if [item[0] for item in toc] == [item[0] for item in titles]:
+        if unrecognized:
+            # 已经有无法识别的行，不再叠加派生的「不一致」噪声
             continue
-        for index in range(max(len(toc), len(titles))):
-            in_toc, toc_line = toc[index] if index < len(toc) else ("（缺失）", 0)
+        # 比目录第一项缩进更深的条目是子条目，只与 H2 比对顶级条目
+        base_indent = min((indent for _title, _line, indent in toc), default=0)
+        top_level = [(title, line_no) for title, line_no, indent in toc if indent <= base_indent]
+        if [title for title, _line_no in top_level] == [item[0] for item in titles]:
+            continue
+        for index in range(max(len(top_level), len(titles))):
+            in_toc, toc_line = top_level[index] if index < len(top_level) else ("（缺失）", 0)
             in_body, body_line = titles[index] if index < len(titles) else ("（缺失）", 0)
             if in_toc == in_body:
                 continue
