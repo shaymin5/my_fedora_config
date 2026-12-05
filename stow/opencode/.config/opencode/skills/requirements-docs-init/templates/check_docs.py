@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 from collections.abc import Sequence
@@ -25,6 +26,7 @@ REQUIRED_DOCS: tuple[str, ...] = ("docs/requirements.md", "docs/requirements-sta
 OPTIONAL_DOCS: tuple[str, ...] = ("docs/smoke-checklist.md",)
 STATUS_VALUES: tuple[str, ...] = ("✅ 已完成", "🚧 部分完成", "⬜ 未开始", "❓ 需求未明确", "⛔ 暂不做")
 MODIFIED_FIELDS: tuple[str, ...] = ("类型", "变更内容", "原行为", "待处理实现位置", "记录日期")
+MODIFIED_TYPES: tuple[str, ...] = ("修改", "删除")
 PATH_SUFFIXES: frozenset[str] = frozenset(
     {
         ".md",
@@ -80,6 +82,9 @@ EXTRA_ROOTS: tuple[str, ...] = ()
 ALLOWLIST: frozenset[str] = frozenset()
 
 _TOC_DOCS: tuple[str, ...] = ("docs/requirements.md", "docs/visual-design.md", "docs/smoke-checklist.md")
+# README.md 不参与路径检查：它不是权威文件，措辞里的路径常指向项目外
+_PATH_DOCS: tuple[str, ...] = ("AGENTS.md", "CLAUDE.md")
+_PLACEHOLDER_CHARS = "<>{}$*?=~"
 _REQUIREMENTS = "docs/requirements.md"
 _REQUIREMENTS_STATUS = "docs/requirements-status.md"
 _REQUIREMENTS_MODIFIED = "docs/requirements-modified.md"
@@ -93,6 +98,7 @@ _TOC_HEADING = re.compile(r"^##\s+目录$")
 _TOC_ENTRY = re.compile(r"^- \[(.+?)\]\(#.+?\)$")
 _ZERO_VOLUME = re.compile(r"^##\s+0\.")
 _STATUS_ENTRY = re.compile(r"^- \*\*(R|V)([0-9]+(?:\.[0-9]+)*)\s+(.*?)\*\*\s*——\s*(.+)$")
+_MODIFIED_ENTRY = re.compile(r"^###\s+R([0-9]+(?:\.[0-9]+)*)(?:\s|$)")
 _ID_REF = re.compile(r"(?<![A-Za-z])(R|V)([0-9]+(?:\.[0-9]+)*)")
 _BACKTICK = re.compile(r"`([^`]+)`")
 
@@ -120,6 +126,15 @@ class StatusEntry:
     status: str
     acceptance: str
     line: int
+
+
+@dataclass(frozen=True)
+class Ledger:
+    authority: str  # 权威文档（节号即 ID）
+    ledger: str  # 状态台账
+    prefix: str  # "R" | "V"
+    items: Sequence[Heading]
+    entries: Sequence[StatusEntry]
 
 
 def headings(text: str) -> list[Heading]:
@@ -242,10 +257,14 @@ def _acceptance(block: str) -> str:
 
 
 def id_refs(text: str) -> list[tuple[str, int]]:
-    refs: list[tuple[str, int]] = []
+    return [(ref, line) for ref, line, _ in _id_refs_with_columns(text)]
+
+
+def _id_refs_with_columns(text: str) -> list[tuple[str, int, int]]:
+    refs: list[tuple[str, int, int]] = []
     for line_no, line in enumerate(text.splitlines(), start=1):
         for match in _ID_REF.finditer(line):
-            refs.append((match.group(1) + match.group(2), line_no))
+            refs.append((match.group(1) + match.group(2), line_no, match.start()))
     return refs
 
 
@@ -266,6 +285,15 @@ def is_path_token(token: str) -> bool:
     return bool(separator) and "." in tail
 
 
+def _path_token_spans(text: str) -> dict[int, list[tuple[int, int]]]:
+    spans: dict[int, list[tuple[int, int]]] = {}
+    for line_no, line in enumerate(text.splitlines(), start=1):
+        found = [(match.start(), match.end()) for match in _BACKTICK.finditer(line) if is_path_token(match.group(1))]
+        if found:
+            spans[line_no] = found
+    return spans
+
+
 def missing_required_docs(root: Path) -> list[Problem]:
     return [
         Problem(name, 0, "缺少必需文档")
@@ -275,7 +303,22 @@ def missing_required_docs(root: Path) -> list[Problem]:
 
 
 def _read(root: Path, name: str) -> str:
-    return (root / name).read_text(encoding="utf-8")
+    # utf-8-sig：行首 BOM 不应让第一行的标题被漏读
+    return (root / name).read_text(encoding="utf-8-sig")
+
+
+def _read_optional(path: Path) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def _relative(root: Path, path: Path) -> str:
+    try:
+        return path.relative_to(root).as_posix()
+    except ValueError:
+        return path.as_posix()
 
 
 def _check_toc(root: Path, docs: Sequence[str]) -> list[Problem]:
@@ -326,21 +369,70 @@ def _numbers_with_lines(items: Sequence[Heading]) -> dict[str, int]:
     return result
 
 
-def _check_id_refs(root: Path, docs: Sequence[str], visual: bool) -> list[Problem]:
+def _suffixes(sources: Sequence[str]) -> tuple[str, ...]:
+    return tuple(suffix if suffix.startswith(".") else f".{suffix}" for suffix in sources if suffix)
+
+
+def _source_files(root: Path, suffixes: Sequence[str]) -> list[Path]:
+    if not suffixes:
+        return []
+    files: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(name for name in dirnames if name not in SKIP_DIRS and not name.startswith("."))
+        files.extend(
+            Path(dirpath) / name for name in sorted(filenames) if name.endswith(tuple(suffixes))
+        )
+    return files
+
+
+def _extra_files(root: Path, extra: Sequence[str]) -> list[Path]:
+    files: list[Path] = []
+    for name in extra:
+        path = root / name
+        if path.is_dir():
+            files.extend(sorted(candidate for candidate in path.rglob("*") if candidate.is_file()))
+        elif path.is_file():
+            files.append(path)
+    return files
+
+
+def _reference_texts(
+    root: Path, docs: Sequence[str], suffixes: Sequence[str], extra: Sequence[Path]
+) -> list[tuple[str, str]]:
+    texts: dict[str, str] = {}
+    for name in docs:
+        if name != _REQUIREMENTS_MODIFIED:
+            texts[name] = _read(root, name)
+    for name in ROOT_DOCS:
+        if (root / name).is_file():
+            texts[name] = _read(root, name)
+    for path in (*_source_files(root, suffixes), *extra):
+        name = _relative(root, path)
+        # 变更台账的条目 ID 归检查 8 管（「删除」类型允许 ID 已不存在），这里不扫
+        if name in texts or name == _REQUIREMENTS_MODIFIED:
+            continue
+        text = _read_optional(path)
+        if text is not None:
+            texts[name] = text
+    return list(texts.items())
+
+
+def _check_id_refs(
+    root: Path, docs: Sequence[str], suffixes: Sequence[str], extra: Sequence[Path], visual: bool
+) -> list[Problem]:
     known: dict[str, dict[str, int]] = {}
     for prefix, name in (("R", _REQUIREMENTS), ("V", _VISUAL_DESIGN)):
         if name in docs:
             known[prefix] = _numbers_with_lines(headings(_read(root, name)))
-    # 变更台账的条目 ID 归检查 8 管（「删除」类型允许 ID 已不存在），这里不扫
-    targets = [name for name in docs if name != _REQUIREMENTS_MODIFIED]
-    targets.extend(name for name in ROOT_DOCS if (root / name).is_file())
     problems: list[Problem] = []
-    for name in targets:
-        text = _read(root, name)
+    for name, text in _reference_texts(root, docs, suffixes, extra):
         exempt = exempt_lines(text)
-        for ref, line in id_refs(text):
+        spans = _path_token_spans(text)
+        for ref, line, column in _id_refs_with_columns(text):
             prefix, number = ref[0], ref[1:]
             if line in exempt or (prefix == "V" and not visual):
+                continue
+            if any(start <= column < end for start, end in spans.get(line, ())):
                 continue
             # 需求文档缺失时由 missing_required_docs 报错；视觉层缺失时 V 引用一律报错
             if prefix == "R" and "R" not in known:
@@ -352,47 +444,54 @@ def _check_id_refs(root: Path, docs: Sequence[str], visual: bool) -> list[Proble
     return problems
 
 
-def _ledger_pairs(docs: Sequence[str]) -> list[tuple[str, str, str]]:
+def _ledgers(root: Path, docs: Sequence[str]) -> list[Ledger]:
     candidates = (
         (_REQUIREMENTS, _REQUIREMENTS_STATUS, "R"),
         (_VISUAL_DESIGN, _VISUAL_DESIGN_STATUS, "V"),
     )
-    return [pair for pair in candidates if pair[0] in docs and pair[1] in docs]
+    return [
+        Ledger(authority, ledger, prefix, headings(_read(root, authority)), status_entries(_read(root, ledger), prefix))
+        for authority, ledger, prefix in candidates
+        if authority in docs and ledger in docs
+    ]
 
 
-def _check_leaf_status(root: Path, pairs: Sequence[tuple[str, str, str]]) -> list[Problem]:
+def _check_leaf_status(ledgers: Sequence[Ledger]) -> list[Problem]:
     problems: list[Problem] = []
-    for authority, ledger, prefix in pairs:
-        items = headings(_read(root, authority))
-        lines = _numbers_with_lines(items)
-        covered = {entry.number for entry in status_entries(_read(root, ledger), prefix)}
-        for number in sorted(leaf_numbers(items, ("0.",)) - covered):
+    for item in ledgers:
+        lines = _numbers_with_lines(item.items)
+        covered = {entry.number for entry in item.entries}
+        for number in sorted(leaf_numbers(item.items, ("0.",)) - covered):
             problems.append(
-                Problem(authority, lines[number], f"叶子节缺少状态条目：{prefix}{number}（应记入 {ledger}）")
+                Problem(
+                    item.authority,
+                    lines[number],
+                    f"叶子节缺少状态条目：{item.prefix}{number}（应记入 {item.ledger}）",
+                )
             )
     return problems
 
 
-def _check_status_ids(root: Path, pairs: Sequence[tuple[str, str, str]]) -> list[Problem]:
+def _check_status_ids(ledgers: Sequence[Ledger]) -> list[Problem]:
     problems: list[Problem] = []
-    for authority, ledger, prefix in pairs:
-        numbers = _numbers_with_lines(headings(_read(root, authority)))
-        for entry in status_entries(_read(root, ledger), prefix):
+    for item in ledgers:
+        numbers = _numbers_with_lines(item.items)
+        for entry in item.entries:
             if entry.number not in numbers:
                 problems.append(
-                    Problem(ledger, entry.line, f"台账 ID 在 {authority} 中不存在：{prefix}{entry.number}")
+                    Problem(item.ledger, entry.line, f"台账 ID 在 {item.authority} 中不存在：{item.prefix}{entry.number}")
                 )
     return problems
 
 
-def _check_status_values(root: Path, pairs: Sequence[tuple[str, str, str]]) -> list[Problem]:
+def _check_status_values(ledgers: Sequence[Ledger]) -> list[Problem]:
     problems: list[Problem] = []
-    for _, ledger, prefix in pairs:
-        for entry in status_entries(_read(root, ledger), prefix):
+    for item in ledgers:
+        for entry in item.entries:
             if entry.status not in STATUS_VALUES:
                 problems.append(
                     Problem(
-                        ledger,
+                        item.ledger,
                         entry.line,
                         f"状态取值非法：{entry.status}（允许：{'、'.join(STATUS_VALUES)}）",
                     )
@@ -400,29 +499,144 @@ def _check_status_values(root: Path, pairs: Sequence[tuple[str, str, str]]) -> l
     return problems
 
 
-def _check_manual_acceptance(root: Path, pairs: Sequence[tuple[str, str, str]]) -> list[Problem]:
+def _check_manual_acceptance(ledgers: Sequence[Ledger]) -> list[Problem]:
     problems: list[Problem] = []
-    for _, ledger, prefix in pairs:
-        for entry in status_entries(_read(root, ledger), prefix):
+    for item in ledgers:
+        for entry in item.entries:
             if "手工" in entry.acceptance and "用户确认" not in entry.acceptance:
                 problems.append(
-                    Problem(ledger, entry.line, f"验收含「手工」但缺少「用户确认」：{prefix}{entry.number}")
+                    Problem(item.ledger, entry.line, f"验收含「手工」但缺少「用户确认」：{item.prefix}{entry.number}")
                 )
     return problems
+
+
+def _modified_entries(text: str) -> list[tuple[str, int, str]]:
+    """返回 (条目 ID, 条目标题行号, 条目块全文)。`## 0.` 说明卷里的示例条目不参与。"""
+    lines = text.splitlines()
+    exempt = exempt_lines(text)
+    entries: list[tuple[str, int, str]] = []
+    for index, line in enumerate(lines):
+        match = _MODIFIED_ENTRY.match(line)
+        if match is None or index + 1 in exempt:
+            continue
+        block = [line]
+        for candidate in lines[index + 1 :]:
+            if _HEADING.match(candidate) is not None:
+                break
+            block.append(candidate)
+        entries.append((f"R{match.group(1)}", index + 1, "\n".join(block)))
+    return entries
+
+
+def _modified_field(block: str, field: str) -> str | None:
+    match = re.search(rf"\*\*{re.escape(field)}[^*]*\*\*\s*：(.*)", block)
+    return None if match is None else match.group(1).strip()
+
+
+def _check_modified(root: Path, docs: Sequence[str]) -> list[Problem]:
+    if _REQUIREMENTS_MODIFIED not in docs or _REQUIREMENTS not in docs:
+        return []
+    numbers = _numbers_with_lines(headings(_read(root, _REQUIREMENTS)))
+    problems: list[Problem] = []
+    for entry_id, line, block in _modified_entries(_read(root, _REQUIREMENTS_MODIFIED)):
+        for field in MODIFIED_FIELDS:
+            if _modified_field(block, field) is None:
+                problems.append(
+                    Problem(_REQUIREMENTS_MODIFIED, line, f"变更台账条目缺少字段：{field}（{entry_id}）")
+                )
+        kind = _modified_field(block, "类型")
+        if kind is None:
+            continue
+        if kind not in MODIFIED_TYPES:
+            problems.append(
+                Problem(
+                    _REQUIREMENTS_MODIFIED,
+                    line,
+                    f"变更台账条目类型非法：{kind}（{entry_id}；允许：{'、'.join(MODIFIED_TYPES)}）",
+                )
+            )
+        elif kind == "修改" and entry_id[1:] not in numbers:
+            problems.append(
+                Problem(
+                    _REQUIREMENTS_MODIFIED,
+                    line,
+                    f"变更台账条目 ID 在 {_REQUIREMENTS} 中不存在：{entry_id}（类型为修改）",
+                )
+            )
+    return problems
+
+
+def _is_checked_path_token(token: str) -> bool:
+    if "/" not in token or not is_path_token(token):
+        return False
+    if "://" in token or any(char.isspace() or char in _PLACEHOLDER_CHARS for char in token):
+        return False
+    return True
+
+
+def _check_paths(root: Path, docs: Sequence[str], extra: Sequence[Path]) -> list[Problem]:
+    texts: dict[str, str] = {name: _read(root, name) for name in docs}
+    for name in _PATH_DOCS:
+        if (root / name).is_file():
+            texts[name] = _read(root, name)
+    for path in extra:
+        name = _relative(root, path)
+        if name not in texts:
+            text = _read_optional(path)
+            if text is not None:
+                texts[name] = text
+    problems: list[Problem] = []
+    for name, text in texts.items():
+        exempt = exempt_lines(text)
+        for token, line in backticked_tokens(text):
+            if line in exempt or not _is_checked_path_token(token):
+                continue
+            if token in OPTIONAL_DOCS or token in ALLOWLIST:
+                continue
+            candidates = (root / token, *(root / extra_root / token for extra_root in EXTRA_ROOTS))
+            if any(candidate.exists() for candidate in candidates):
+                continue
+            problems.append(Problem(name, line, f"反引号路径不存在：{token}"))
+    return problems
+
+
+def _check_visual_pair(root: Path, visual: bool) -> list[Problem]:
+    if not visual:
+        return []
+    design = (root / _VISUAL_DESIGN).is_file()
+    status = (root / _VISUAL_DESIGN_STATUS).is_file()
+    if design == status:
+        return []
+    missing = _VISUAL_DESIGN_STATUS if design else _VISUAL_DESIGN
+    return [Problem(missing, 0, f"视觉层文件必须成对出现：缺少 {missing}")]
+
+
+def _check_requirements_not_empty(root: Path, docs: Sequence[str]) -> list[Problem]:
+    if _REQUIREMENTS not in docs:
+        return []
+    if leaf_numbers(headings(_read(root, _REQUIREMENTS)), ("0.",)):
+        return []
+    return [Problem(_REQUIREMENTS, 0, "需求文档不得为空：至少要有一个非 0. 卷的叶子节")]
 
 
 def check(root: Path, sources: Sequence[str] = (), extra: Sequence[str] = (), visual: bool = True) -> list[Problem]:
     docs = [name for name in MANAGED_DOCS if (root / name).is_file()]
     if not visual:
         docs = [name for name in docs if not name.startswith("docs/visual-design")]
+    suffixes = _suffixes(sources)
+    extra_files = _extra_files(root, extra)
     problems = _check_toc(root, docs)
     problems.extend(_check_duplicate_numbers(root, docs))
-    problems.extend(_check_id_refs(root, docs, visual))
-    pairs = _ledger_pairs(docs)
-    problems.extend(_check_leaf_status(root, pairs))
-    problems.extend(_check_status_ids(root, pairs))
-    problems.extend(_check_status_values(root, pairs))
-    problems.extend(_check_manual_acceptance(root, pairs))
+    problems.extend(_check_id_refs(root, docs, suffixes, extra_files, visual))
+    ledgers = _ledgers(root, docs)
+    problems.extend(_check_leaf_status(ledgers))
+    problems.extend(_check_status_ids(ledgers))
+    problems.extend(_check_status_values(ledgers))
+    problems.extend(_check_manual_acceptance(ledgers))
+    problems.extend(_check_modified(root, docs))
+    problems.extend(_check_paths(root, docs, extra_files))
+    problems.extend(_check_visual_pair(root, visual))
+    problems.extend(_check_requirements_not_empty(root, docs))
     return problems
 
 
@@ -434,10 +648,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=Path(__file__).resolve().parents[1],
         help="项目根目录；默认取脚本所在目录的上一级（脚本位于 <root>/tools/ 时即项目根）",
     )
-    parser.add_argument("--sources", default="", help="逗号分隔的源码后缀；默认空 = 不扫源码")
-    parser.add_argument("--extra", action="append", default=[], help="追加扫描的路径，可重复")
+    parser.add_argument("--sources", default="", help="逗号分隔的源码后缀（可省略前导点）；默认空 = 不扫源码")
+    parser.add_argument("--extra", action="append", default=[], help="追加扫描的路径（相对 --root），可重复")
     parser.add_argument("--no-visual", dest="visual", action="store_false", help="项目没有 UI，跳过视觉设计层")
     args = parser.parse_args(argv)
+
+    if not args.root.is_dir():
+        print(f"错误：--root 路径不存在或不是目录：{args.root}", file=sys.stderr)
+        return 2
+    for name in args.extra:
+        if not (args.root / name).exists():
+            print(f"错误：--extra 路径不存在：{name}", file=sys.stderr)
+            return 2
 
     sources = tuple(suffix.strip() for suffix in args.sources.split(",") if suffix.strip())
     problems = missing_required_docs(args.root) + check(

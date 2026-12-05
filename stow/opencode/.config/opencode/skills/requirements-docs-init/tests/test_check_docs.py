@@ -206,3 +206,166 @@ def test_status_entries_acceptance_boundaries() -> None:
 def test_id_refs_requires_non_letter_prefix() -> None:
     assert mod.id_refs("见 R2.3 与 V1.1。") == [("R2.3", 1), ("V1.1", 1)]
     assert mod.id_refs("见 XR2.3 与 VR2.3。") == []
+
+
+MODIFIED_OK = (
+    "## 0. 书写规则\n\n## 未处理的变更 / 删除\n\n"
+    "### R1.2 — 范围收窄\n\n"
+    "- **类型**：修改\n"
+    "- **变更内容（新要求）**：只支持 PNG。\n"
+    "- **原行为**：支持全部图片。\n"
+    "- **待处理实现位置**：`src/app.py`\n"
+    "- **记录日期**：2026-12-05\n"
+)
+VISUAL_MIN = "## 目录\n\n- [0. 文档说明](#0-文档说明)\n- [1. 设计理念与风格](#1-设计理念与风格)\n\n## 0. 文档说明\n\n## 1. 设计理念与风格\n"
+
+
+def _base(tmp_path: Path) -> None:
+    _minimal(tmp_path)
+    _write(tmp_path, "src/app.py", "# 见 R1.1\n")
+
+
+def test_modified_entry_missing_field_reported(tmp_path: Path) -> None:
+    _base(tmp_path)
+    _write(tmp_path, "docs/requirements-modified.md", MODIFIED_OK.replace("- **待处理实现位置**：`src/app.py`\n", ""))
+    assert any("待处理实现位置" in p.message for p in mod.check(tmp_path))
+
+
+def test_modified_entry_type_must_be_modify_or_delete(tmp_path: Path) -> None:
+    _base(tmp_path)
+    _write(tmp_path, "docs/requirements-modified.md", MODIFIED_OK.replace("**类型**：修改", "**类型**：重写"))
+    assert any("类型" in p.message for p in mod.check(tmp_path))
+
+
+def test_modified_modify_requires_existing_id(tmp_path: Path) -> None:
+    _base(tmp_path)
+    _write(tmp_path, "docs/requirements-modified.md", MODIFIED_OK.replace("### R1.2 —", "### R6.6 —"))
+    assert any("R6.6" in p.message for p in mod.check(tmp_path))
+
+
+def test_modified_delete_exempts_id_existence(tmp_path: Path) -> None:
+    _base(tmp_path)
+    _write(tmp_path, "docs/requirements-modified.md", MODIFIED_OK.replace("### R1.2 —", "### R6.6 —").replace("**类型**：修改", "**类型**：删除"))
+    assert mod.check(tmp_path) == []
+
+
+def test_backticked_path_missing_reported(tmp_path: Path) -> None:
+    _base(tmp_path)
+    _write(tmp_path, "AGENTS.md", "见 `src/missing.py`。\n")
+    assert any("src/missing.py" in p.message for p in mod.check(tmp_path))
+
+
+def test_bare_token_without_slash_skipped(tmp_path: Path) -> None:
+    _base(tmp_path)
+    _write(tmp_path, "AGENTS.md", "运行 `bash`，说明见 `README.md`。\n")
+    assert mod.check(tmp_path) == []
+
+
+def test_optional_doc_token_skipped(tmp_path: Path) -> None:
+    _base(tmp_path)
+    _write(tmp_path, "AGENTS.md", "可选清单：`docs/smoke-checklist.md`。\n")
+    assert mod.check(tmp_path) == []
+
+
+def test_extra_roots_and_allowlist(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _base(tmp_path)
+    _write(tmp_path, "src/pkg/core/scan.py", "")
+    _write(tmp_path, "AGENTS.md", "见 `core/scan.py` 与 `docs/legacy/old.md`。\n")
+    assert len(mod.check(tmp_path)) == 2
+    monkeypatch.setattr(mod, "EXTRA_ROOTS", ("src/pkg",))
+    monkeypatch.setattr(mod, "ALLOWLIST", frozenset({"docs/legacy/old.md"}))
+    assert mod.check(tmp_path) == []
+
+
+def test_visual_pair_missing_status_reported(tmp_path: Path) -> None:
+    _base(tmp_path)
+    _write(tmp_path, "docs/visual-design.md", VISUAL_MIN)
+    assert any("visual-design-status.md" in p.message for p in mod.check(tmp_path))
+
+
+def test_no_visual_flag_skips(tmp_path: Path) -> None:
+    _base(tmp_path)
+    _write(tmp_path, "docs/visual-design.md", VISUAL_MIN)
+    assert mod.check(tmp_path, visual=False) == []
+
+
+def test_archive_dir_not_scanned(tmp_path: Path) -> None:
+    _base(tmp_path)
+    _write(tmp_path, "docs/archive/old.md", "见 R9.9。\n")
+    assert mod.check(tmp_path) == []
+
+
+def test_sources_flag_scans_code(tmp_path: Path) -> None:
+    _base(tmp_path)
+    _write(tmp_path, "src/other.py", "# 见 R9.9\n")
+    assert mod.check(tmp_path) == []
+    assert any(p.path == "src/other.py" and "R9.9" in p.message for p in mod.check(tmp_path, sources=(".py",)))
+
+
+def test_empty_requirements_reported(tmp_path: Path) -> None:
+    _base(tmp_path)
+    _write(tmp_path, "docs/requirements.md", "## 目录\n\n- [0. 文档说明](#0-文档说明)\n\n## 0. 文档说明\n\n### 0.1 目的\n")
+    _write(tmp_path, "docs/requirements-status.md", "")
+    assert any("叶子" in p.message or "空" in p.message for p in mod.check(tmp_path))
+
+
+def test_extra_path_is_scanned(tmp_path: Path) -> None:
+    _base(tmp_path)
+    _write(tmp_path, "notes/todo.md", "见 R9.9。\n")
+    assert mod.check(tmp_path) == []
+    assert any(p.path.endswith("notes/todo.md") for p in mod.check(tmp_path, extra=("notes",)))
+
+
+def test_v_ref_without_visual_layer_reported(tmp_path: Path) -> None:
+    _base(tmp_path)
+    _write(tmp_path, "AGENTS.md", "见 V1.1。\n")
+    assert any("V1.1" in p.message for p in mod.check(tmp_path))
+    assert mod.check(tmp_path, visual=False) == []
+
+
+def test_path_token_ids_are_not_references(tmp_path: Path) -> None:
+    _base(tmp_path)
+    _write(tmp_path, "src/R2/x.py", "")
+    _write(tmp_path, "docs/V2.md", "")
+    _write(tmp_path, "AGENTS.md", "实现见 `src/R2/x.py`，规范见 `docs/V2.md`。\n")
+    assert mod.check(tmp_path) == []
+
+
+def test_sources_skips_hidden_and_ignored_dirs(tmp_path: Path) -> None:
+    _base(tmp_path)
+    _write(tmp_path, ".hidden/x.py", "# 见 R9.9\n")
+    _write(tmp_path, "node_modules/y.py", "# 见 R9.9\n")
+    assert mod.check(tmp_path, sources=(".py",)) == []
+
+
+def test_sources_never_scans_modified_ledger(tmp_path: Path) -> None:
+    _base(tmp_path)
+    _write(
+        tmp_path,
+        "docs/requirements-modified.md",
+        MODIFIED_OK.replace("### R1.2 —", "### R6.6 —").replace("**类型**：修改", "**类型**：删除"),
+    )
+    assert mod.check(tmp_path, sources=(".md",)) == []
+
+
+def test_sources_suffix_without_leading_dot(tmp_path: Path) -> None:
+    _base(tmp_path)
+    _write(tmp_path, "src/other.py", "# 见 R9.9\n")
+    assert any(p.path == "src/other.py" for p in mod.check(tmp_path, sources=("py",)))
+
+
+def test_bom_does_not_hide_first_heading(tmp_path: Path) -> None:
+    _minimal(tmp_path)
+    (tmp_path / "docs/requirements.md").write_text("\ufeff" + REQ, encoding="utf-8")
+    assert mod.check(tmp_path) == []
+
+
+def test_main_rejects_missing_root(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert mod.main(["--root", str(tmp_path / "nope")]) == 2
+    assert "不存在" in capsys.readouterr().err
+
+
+def test_main_rejects_missing_extra(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _minimal(tmp_path)
+    assert mod.main(["--root", str(tmp_path), "--extra", "nope"]) == 2
+    assert "不存在" in capsys.readouterr().err
