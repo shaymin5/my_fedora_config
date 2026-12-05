@@ -11,12 +11,16 @@ SCRIPT = Path(__file__).resolve().parents[1] / "templates" / "check_docs.py"
 SKILL_DIR = SCRIPT.parents[1]
 
 
-def _load(path: Path) -> ModuleType:
+def _load(path: Path, monkeypatch: pytest.MonkeyPatch | None = None) -> ModuleType:
     spec = importlib.util.spec_from_file_location("check_docs", path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
-    # dataclass + from __future__ import annotations 需要模块已在 sys.modules 里
-    sys.modules[spec.name] = module
+    # dataclass + from __future__ import annotations 需要模块已在 sys.modules 里；
+    # 测试内加载的副本交给 monkeypatch 登记，测试结束即还原，不留给后续测试
+    if monkeypatch is None:
+        sys.modules[spec.name] = module
+    else:
+        monkeypatch.setitem(sys.modules, spec.name, module)
     spec.loader.exec_module(module)
     return module
 
@@ -88,7 +92,7 @@ def test_main_defaults_root_to_script_parent(
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
     monkeypatch.chdir(elsewhere)
-    assert _load(copied).main([]) == 0
+    assert _load(copied, monkeypatch).main([]) == 0
     assert "OK" in capsys.readouterr().out
 
 
@@ -103,3 +107,102 @@ def test_missing_required_docs(tmp_path: Path) -> None:
     for name in mod.REQUIRED_DOCS:
         _write(tmp_path, name, "## 0. 书写规则\n")
     assert mod.missing_required_docs(tmp_path) == []
+
+
+def test_dangling_r_id_reported(tmp_path: Path) -> None:
+    _minimal(tmp_path)
+    _write(tmp_path, "AGENTS.md", "见 R9.9。\n")
+    assert any(p.path == "AGENTS.md" and "R9.9" in p.message for p in mod.check(tmp_path))
+
+
+def test_zero_volume_examples_exempt(tmp_path: Path) -> None:
+    _minimal(tmp_path)
+    _write(tmp_path, "docs/requirements.md", REQ.replace("### 0.1 目的", "### 0.1 目的\n\n示例见 R2.3。"))
+    assert mod.check(tmp_path) == []
+
+
+def test_leaf_without_status_reported(tmp_path: Path) -> None:
+    _minimal(tmp_path)
+    _write(tmp_path, "docs/requirements-status.md", "- **R1.1 目标** —— ⬜ 未开始；实现 —；验收 —。\n")
+    assert any("R1.2" in p.message for p in mod.check(tmp_path))
+
+
+def test_status_id_not_in_requirements_reported(tmp_path: Path) -> None:
+    _minimal(tmp_path)
+    _write(tmp_path, "docs/requirements-status.md", OK_STATUS + "- **R7.7 旧需求** —— ⬜ 未开始；实现 —；验收 —。\n")
+    assert any("R7.7" in p.message for p in mod.check(tmp_path))
+
+
+def test_invalid_status_value_reported(tmp_path: Path) -> None:
+    _minimal(tmp_path)
+    _write(tmp_path, "docs/requirements-status.md", OK_STATUS.replace("R1.1 目标** —— ⬜ 未开始", "R1.1 目标** —— ✔ 完成"))
+    assert any("✔ 完成" in p.message for p in mod.check(tmp_path))
+
+
+def test_manual_acceptance_without_confirmation_reported(tmp_path: Path) -> None:
+    _minimal(tmp_path)
+    _write(tmp_path, "docs/requirements-status.md", OK_STATUS.replace("R1.1 目标** —— ⬜ 未开始；实现 —；验收 —。", "R1.1 目标** —— ✅ 已完成；实现 —；验收：手工验收"))
+    assert any("用户确认" in p.message for p in mod.check(tmp_path))
+
+
+def test_multiline_status_entry_is_parsed(tmp_path: Path) -> None:
+    # 验收字段在续行（两个空格开头）里；含「手工」但无「用户确认」必须报错
+    _minimal(tmp_path)
+    _write(tmp_path, "docs/requirements-status.md",
+           "- **R1.1 目标** —— ✅ 已完成；实现：`src/app.py`；\n  验收：手工验收；备注：x\n"
+           "- **R1.2 范围** —— ⬜ 未开始；实现 —；验收 —。\n")
+    _write(tmp_path, "src/app.py", "")
+    assert any("用户确认" in p.message for p in mod.check(tmp_path))
+
+
+def test_manual_acceptance_with_confirmation_ok(tmp_path: Path) -> None:
+    _minimal(tmp_path)
+    _write(tmp_path, "docs/requirements-status.md", OK_STATUS.replace("R1.1 目标** —— ⬜ 未开始；实现 —；验收 —。", "R1.1 目标** —— ✅ 已完成；实现 —；验收：手工验收（2026-12-05 用户确认）"))
+    assert mod.check(tmp_path) == []
+
+
+def test_missing_requirements_skips_dependent_checks(tmp_path: Path) -> None:
+    # 权威文档缺失时由 missing_required_docs 报错，引用检查不刷屏
+    _write(tmp_path, "AGENTS.md", "见 R1.1。\n")
+    assert mod.check(tmp_path) == []
+
+
+def test_incomplete_visual_layer_skips_status_checks(tmp_path: Path) -> None:
+    _minimal(tmp_path)
+    _write(tmp_path, "docs/visual-design.md", "## 目录\n\n- [1. 设计理念与风格](#1-设计理念与风格)\n\n## 1. 设计理念与风格\n")
+    assert not any("V1" in p.message for p in mod.check(tmp_path))
+
+
+def test_status_entries_parses_single_line_entries() -> None:
+    text = (
+        "- **R1.1 目标** —— ⬜ 未开始；实现 —；验收：单元测试。\n"
+        "- **V1.1 风格** —— 🚧 部分完成；实现 —；验收：人工走查。\n"
+    )
+    assert [(e.prefix, e.number, e.title, e.status, e.acceptance, e.line) for e in mod.status_entries(text, "R")] == [
+        ("R", "1.1", "目标", "⬜ 未开始", "单元测试。", 1),
+    ]
+
+
+def test_status_entries_parses_multiline_entry() -> None:
+    text = (
+        "- **R1.1 目标** —— ✅ 已完成；实现：`src/app.py`；\n"
+        "  验收：手工验收（2026-12-05 用户确认）；备注：x\n"
+        "- **R1.2 范围** —— ⬜ 未开始；实现 —；验收：单元测试。\n"
+    )
+    assert [(e.number, e.title, e.status, e.acceptance, e.line) for e in mod.status_entries(text, "R")] == [
+        ("1.1", "目标", "✅ 已完成", "手工验收（2026-12-05 用户确认）", 1),
+        ("1.2", "范围", "⬜ 未开始", "单元测试。", 3),
+    ]
+
+
+def test_status_entries_acceptance_boundaries() -> None:
+    text = (
+        "- **R1.1 目标** —— ⬜ 未开始；验收：手工验收 备注：补充\n"
+        "- **R1.2 范围** —— ⛔ 暂不做；实现 —。\n"
+    )
+    assert [e.acceptance for e in mod.status_entries(text, "R")] == ["手工验收", ""]
+
+
+def test_id_refs_requires_non_letter_prefix() -> None:
+    assert mod.id_refs("见 R2.3 与 V1.1。") == [("R2.3", 1), ("V1.1", 1)]
+    assert mod.id_refs("见 XR2.3 与 VR2.3。") == []

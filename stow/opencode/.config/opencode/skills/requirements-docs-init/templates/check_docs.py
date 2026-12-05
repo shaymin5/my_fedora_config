@@ -80,6 +80,11 @@ EXTRA_ROOTS: tuple[str, ...] = ()
 ALLOWLIST: frozenset[str] = frozenset()
 
 _TOC_DOCS: tuple[str, ...] = ("docs/requirements.md", "docs/visual-design.md", "docs/smoke-checklist.md")
+_REQUIREMENTS = "docs/requirements.md"
+_REQUIREMENTS_STATUS = "docs/requirements-status.md"
+_REQUIREMENTS_MODIFIED = "docs/requirements-modified.md"
+_VISUAL_DESIGN = "docs/visual-design.md"
+_VISUAL_DESIGN_STATUS = "docs/visual-design-status.md"
 
 _HEADING = re.compile(r"^(#{2,4})\s+(.+)$")
 _NUMBERED_TITLE = re.compile(r"^([0-9]+(?:\.[0-9]+)*)\.?\s+(.*)$")
@@ -313,12 +318,111 @@ def _check_duplicate_numbers(root: Path, docs: Sequence[str]) -> list[Problem]:
     return problems
 
 
+def _numbers_with_lines(items: Sequence[Heading]) -> dict[str, int]:
+    result: dict[str, int] = {}
+    for item in items:
+        if item.number and item.number not in result:
+            result[item.number] = item.line
+    return result
+
+
+def _check_id_refs(root: Path, docs: Sequence[str], visual: bool) -> list[Problem]:
+    known: dict[str, dict[str, int]] = {}
+    for prefix, name in (("R", _REQUIREMENTS), ("V", _VISUAL_DESIGN)):
+        if name in docs:
+            known[prefix] = _numbers_with_lines(headings(_read(root, name)))
+    # 变更台账的条目 ID 归检查 8 管（「删除」类型允许 ID 已不存在），这里不扫
+    targets = [name for name in docs if name != _REQUIREMENTS_MODIFIED]
+    targets.extend(name for name in ROOT_DOCS if (root / name).is_file())
+    problems: list[Problem] = []
+    for name in targets:
+        text = _read(root, name)
+        exempt = exempt_lines(text)
+        for ref, line in id_refs(text):
+            prefix, number = ref[0], ref[1:]
+            if line in exempt or (prefix == "V" and not visual):
+                continue
+            # 需求文档缺失时由 missing_required_docs 报错；视觉层缺失时 V 引用一律报错
+            if prefix == "R" and "R" not in known:
+                continue
+            if number in known.get(prefix, {}):
+                continue
+            authority = _REQUIREMENTS if prefix == "R" else _VISUAL_DESIGN
+            problems.append(Problem(name, line, f"引用不可解析：{ref}（{authority} 中没有对应节）"))
+    return problems
+
+
+def _ledger_pairs(docs: Sequence[str]) -> list[tuple[str, str, str]]:
+    candidates = (
+        (_REQUIREMENTS, _REQUIREMENTS_STATUS, "R"),
+        (_VISUAL_DESIGN, _VISUAL_DESIGN_STATUS, "V"),
+    )
+    return [pair for pair in candidates if pair[0] in docs and pair[1] in docs]
+
+
+def _check_leaf_status(root: Path, pairs: Sequence[tuple[str, str, str]]) -> list[Problem]:
+    problems: list[Problem] = []
+    for authority, ledger, prefix in pairs:
+        items = headings(_read(root, authority))
+        lines = _numbers_with_lines(items)
+        covered = {entry.number for entry in status_entries(_read(root, ledger), prefix)}
+        for number in sorted(leaf_numbers(items, ("0.",)) - covered):
+            problems.append(
+                Problem(authority, lines[number], f"叶子节缺少状态条目：{prefix}{number}（应记入 {ledger}）")
+            )
+    return problems
+
+
+def _check_status_ids(root: Path, pairs: Sequence[tuple[str, str, str]]) -> list[Problem]:
+    problems: list[Problem] = []
+    for authority, ledger, prefix in pairs:
+        numbers = _numbers_with_lines(headings(_read(root, authority)))
+        for entry in status_entries(_read(root, ledger), prefix):
+            if entry.number not in numbers:
+                problems.append(
+                    Problem(ledger, entry.line, f"台账 ID 在 {authority} 中不存在：{prefix}{entry.number}")
+                )
+    return problems
+
+
+def _check_status_values(root: Path, pairs: Sequence[tuple[str, str, str]]) -> list[Problem]:
+    problems: list[Problem] = []
+    for _, ledger, prefix in pairs:
+        for entry in status_entries(_read(root, ledger), prefix):
+            if entry.status not in STATUS_VALUES:
+                problems.append(
+                    Problem(
+                        ledger,
+                        entry.line,
+                        f"状态取值非法：{entry.status}（允许：{'、'.join(STATUS_VALUES)}）",
+                    )
+                )
+    return problems
+
+
+def _check_manual_acceptance(root: Path, pairs: Sequence[tuple[str, str, str]]) -> list[Problem]:
+    problems: list[Problem] = []
+    for _, ledger, prefix in pairs:
+        for entry in status_entries(_read(root, ledger), prefix):
+            if "手工" in entry.acceptance and "用户确认" not in entry.acceptance:
+                problems.append(
+                    Problem(ledger, entry.line, f"验收含「手工」但缺少「用户确认」：{prefix}{entry.number}")
+                )
+    return problems
+
+
 def check(root: Path, sources: Sequence[str] = (), extra: Sequence[str] = (), visual: bool = True) -> list[Problem]:
     docs = [name for name in MANAGED_DOCS if (root / name).is_file()]
     if not visual:
         docs = [name for name in docs if not name.startswith("docs/visual-design")]
     problems = _check_toc(root, docs)
     problems.extend(_check_duplicate_numbers(root, docs))
+    problems.extend(_check_id_refs(root, docs, visual))
+    pairs = _ledger_pairs(docs)
+    problems.extend(_check_leaf_status(root, pairs))
+    problems.extend(_check_status_ids(root, pairs))
+    problems.extend(_check_status_values(root, pairs))
+    problems.extend(_check_manual_acceptance(root, pairs))
     return problems
 
 
