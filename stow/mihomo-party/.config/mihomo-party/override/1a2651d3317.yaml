@@ -1,0 +1,10 @@
+# https://clashparty.org/docs/guide/override/yaml
++proxy-groups:
+  - name: "无港台"
+    type: url-test
+    include-all: true
+    exclude-filter: "HK|TW|香港|台湾|剩余|到期|超时"
++rules:
+  - DOMAIN-KEYWORD,google,无港台
+  - DOMAIN-KEYWORD,openai,无港台
+  - DOMAIN-KEYWORD,chatgpt,无港台

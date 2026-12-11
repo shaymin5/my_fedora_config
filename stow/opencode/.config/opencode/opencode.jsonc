@@ -1,9 +1,72 @@
 {
   "$schema": "https://opencode.ai/config.json",
-  "model": "deepseek/deepseek-flash",
-  "variants": "max",
-  // "plugin": ["@mohak34/opencode-notifier"],
+  // "model": "basalt/Qwen4-35B-A3B",
+  // "model": "deepseek/deepseek-flash",
+  "model": "minimax-cn-coding-plan/MiniMax-M4",
   "autoupdate": false,
+  // MiniMax 的 Anthropic 兼容接口用 output_config.effort 调思考深度（省略时默认 max）。
+  // 这条线路不会自动生成 variant，所以手动声明；之后在 TUI 里用 Ctrl+T 切换。
+  "providers": {
+    "minimax-cn-coding-plan": {
+      "models": {
+        "MiniMax-M4": {
+          "variants": [
+            { "id": "low", "body": { "output_config": { "effort": "low" } } },
+            {
+              "id": "medium",
+              "body": { "output_config": { "effort": "medium" } },
+            },
+            { "id": "high", "body": { "output_config": { "effort": "high" } } },
+            {
+              "id": "xhigh",
+              "body": { "output_config": { "effort": "xhigh" } },
+            },
+            { "id": "max", "body": { "output_config": { "effort": "max" } } },
+          ],
+        },
+      },
+    },
+    // 本机 Basalt 推理引擎（Qwen4-35B-A3B，OpenAI 兼容）。
+    // 服务端：~/gameboy/basalt/basalt-v0.7.1-linux-x64/start.sh serve --config basalt_config.json
+    "basalt": {
+      "name": "Basalt (local)",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "http://127.0.0.1:8080/v1",
+        // Basalt 不校验 key，写个占位符让 provider 处于可用状态
+        "apiKey": "local",
+        // 本地单卡 + 单并发：排队的请求可能要等几分钟才轮到
+        "headerTimeout": 900000,
+        "chunkTimeout": 600000,
+      },
+      "models": {
+        "Qwen4-35B-A3B": {
+          "name": "Qwen4-35B-A3B (local)",
+          "compatibility": {
+            // 这个模型把思考链放在 reasoning_content 里
+            "reasoningField": "reasoning_content",
+            "maxTokensField": "max_tokens",
+          },
+          "capabilities": {
+            "tools": true,
+            "input": ["text"],
+            "output": ["text"],
+            // 只标记支持推理，不自动生成 variant（下面手写，映射到 Basalt 的字段）
+            "reasoning": { "supported": true },
+          },
+          "limit": { "context": 131072, "output": 16384 },
+          "cost": { "input": 0, "output": 0 },
+          // TUI 里 Ctrl+T 切换（也可以 --model basalt/Qwen4-35B-A3B#off）
+          "variants": [
+            { "id": "off", "body": { "enable_thinking": false } },
+            { "id": "low", "body": { "reasoning_effort": "low" } },
+            { "id": "high", "body": { "reasoning_effort": "high" } },
+            { "id": "xhigh", "body": { "reasoning_effort": "xhigh" } },
+          ],
+        },
+      },
+    },
+  },
   "permission": {
     "bash": {
       "*": "allow",
@@ -28,5 +91,5 @@
       "*.env.*": "deny",
     },
   },
-  "plugins": ["superpowers@git+https://github.com/obra/superpowers.git"],
+  // "plugins": ["superpowers@git+https://github.com/obra/superpowers.git"],
 }

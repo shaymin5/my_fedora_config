@@ -8,5 +8,11 @@
     "scrollbar": true,
     "thinking": "hide"
   },
-  "animations": true
+  "animations": true,
+  "attention": {
+    "notifications": true,
+    "sound": true,
+    "volume": 0.3,
+    "sound_pack": "opencode.default"
+  }
 }
