@@ -83,6 +83,6 @@ gf() {
         echo "$file"
 }
 
-alias dsh='npx @deepseek-ai/dsh@latest web'
+# alias dsh='npx @deepseek-ai/dsh@latest web'
 alias psr='ps -eo pid,ppid,stat,%cpu,rss,etime,comm --sort=-rss | head -15'
 alias psc='ps -eo pid,ppid,stat,%cpu,rss,etime,comm --sort=-%cpu | head -15'

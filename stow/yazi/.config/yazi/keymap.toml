@@ -11,3 +11,96 @@ desc = "Paste (ask on conflict: overwrite/merge/skip/rename)"
 on   = "T"
 run  = "plugin folder-tree"
 desc = "Toggle directory preview: tree / one level"
+
+# ---------------------------------------------------------------------------
+# Input method: switch back to English whenever returning to the normal UI.
+# The `ime` plugin runs `fcitx5-remote -c`, which inactivates fcitx5.
+#
+# The `mgr:` layer prefix is required for the `[input]` bindings: in insert
+# mode Yazi ignores a plain `plugin` action, while `mgr:plugin` is dispatched
+# on the Mgr layer and therefore runs regardless of the input mode.
+# ---------------------------------------------------------------------------
+
+[[input.prepend_keymap]]
+on   = "<Esc>"
+run  = [ "escape", "mgr:plugin ime" ]
+desc = "Back to normal mode or cancel input, switch to English"
+
+[[input.prepend_keymap]]
+on   = "<C-[>"
+run  = [ "escape", "mgr:plugin ime" ]
+desc = "Back to normal mode or cancel input, switch to English"
+
+[[input.prepend_keymap]]
+on   = "<Enter>"
+run  = [ "close --submit", "mgr:plugin ime" ]
+desc = "Submit input, switch to English"
+
+[[input.prepend_keymap]]
+on   = "<C-c>"
+run  = [ "close", "mgr:plugin ime" ]
+desc = "Cancel input, switch to English"
+
+# Completion menu: its <Enter> bypasses the [input] binding above.
+[[cmp.prepend_keymap]]
+on   = "<Enter>"
+run  = [ "close --submit", "input:close --submit", "mgr:plugin ime" ]
+desc = "Complete and submit the input, switch to English"
+
+[[confirm.prepend_keymap]]
+on   = "<Esc>"
+run  = [ "close", "mgr:plugin ime" ]
+desc = "Cancel confirm, switch to English"
+
+[[confirm.prepend_keymap]]
+on   = "<C-[>"
+run  = [ "close", "mgr:plugin ime" ]
+desc = "Cancel confirm, switch to English"
+
+[[confirm.prepend_keymap]]
+on   = "<C-c>"
+run  = [ "close", "mgr:plugin ime" ]
+desc = "Cancel confirm, switch to English"
+
+[[confirm.prepend_keymap]]
+on   = "n"
+run  = [ "close", "mgr:plugin ime" ]
+desc = "Cancel confirm, switch to English"
+
+[[confirm.prepend_keymap]]
+on   = "<Enter>"
+run  = [ "close --submit", "mgr:plugin ime" ]
+desc = "Submit confirm, switch to English"
+
+[[confirm.prepend_keymap]]
+on   = "y"
+run  = [ "close --submit", "mgr:plugin ime" ]
+desc = "Submit confirm, switch to English"
+
+# External programs: switch back after the program exits.
+[[mgr.prepend_keymap]]
+on   = "<Enter>"
+run  = [ "open", "plugin ime" ]
+desc = "Open selected files"
+
+[[mgr.prepend_keymap]]
+on   = "o"
+run  = [ "open", "plugin ime" ]
+desc = "Open selected files"
+
+[[mgr.prepend_keymap]]
+on   = "<C-z>"
+run  = [ "suspend", "plugin ime" ]
+desc = "Suspend the process"
+
+# Fallback: pressing <Esc> in the manager always returns to English, which
+# also covers returning from a blocking `:` shell where no hook exists.
+[[mgr.prepend_keymap]]
+on   = "<Esc>"
+run  = [ "escape", "plugin ime" ]
+desc = "Exit visual mode, clear selection, or cancel search"
+
+[[mgr.prepend_keymap]]
+on   = "<C-[>"
+run  = [ "escape", "plugin ime" ]
+desc = "Exit visual mode, clear selection, or cancel search"

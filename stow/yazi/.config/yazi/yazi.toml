@@ -69,7 +69,8 @@ rules = [
 
 [opener]
 
-edit = [{ run = 'kitty -e nvim %s', desc = "Neovim", block = true }]
+# Wrap Neovim so fcitx5 is switched back to English after quitting it.
+edit = [{ run = "kitty -e sh -c 'nvim \"$@\"; fcitx5-remote -c' _ %s", desc = "Neovim", block = true }]
 
 image = [{ run = 'imv %s', desc = "Image Viewer (imv)", orphan = true }]
 

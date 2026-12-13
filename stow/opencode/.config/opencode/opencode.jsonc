@@ -2,11 +2,23 @@
   "$schema": "https://opencode.ai/config.json",
   // "model": "basalt/Qwen4-35B-A3B",
   // "model": "deepseek/deepseek-flash",
-  "model": "minimax-cn-coding-plan/MiniMax-M4",
+  // "model": "minimax-cn-coding-plan/MiniMax-M4",
+  "model": "magpie/group/pro",
   "autoupdate": false,
   // MiniMax 的 Anthropic 兼容接口用 output_config.effort 调思考深度（省略时默认 max）。
   // 这条线路不会自动生成 variant，所以手动声明；之后在 TUI 里用 Ctrl+T 切换。
   "providers": {
+    "magpie": {
+      "compatibility": {
+        "supportsPromptCacheKey": true,
+      },
+      "name": "magpie",
+      "package": "aisdk:@ai-sdk/openai-compatible",
+      "settings": {
+        "apiKey": "magpie",
+        "baseURL": "http://127.0.0.1:3425/v1",
+      },
+    },
     "minimax-cn-coding-plan": {
       "models": {
         "MiniMax-M4": {
@@ -67,29 +79,34 @@
       },
     },
   },
-  "permission": {
-    "bash": {
-      "*": "allow",
-      "python": "deny",
-      "python *": "deny",
-      "python3": "deny",
-      "python3 *": "deny",
-      "pip": "deny",
-      "pip *": "deny",
-      "pip3": "deny",
-      "pip3 *": "deny",
-      "rm -rf /": "deny",
+  // 有序规则列表：最后一条命中的规则生效，所以宽泛的规则在前，例外在后。
+  "permissions": [
+    { "action": "shell", "resource": "*", "effect": "allow" },
+    // { "action": "shell", "resource": "python", "effect": "deny" },
+    // { "action": "shell", "resource": "python *", "effect": "deny" },
+    // { "action": "shell", "resource": "python3", "effect": "deny" },
+    // { "action": "shell", "resource": "python3 *", "effect": "deny" },
+    { "action": "shell", "resource": "pip", "effect": "deny" },
+    { "action": "shell", "resource": "pip *", "effect": "deny" },
+    { "action": "shell", "resource": "pip3", "effect": "deny" },
+    { "action": "shell", "resource": "pip3 *", "effect": "deny" },
+    { "action": "shell", "resource": "rm -rf /", "effect": "deny" },
+    // { "action": "edit", "resource": "*", "effect": "deny" },
+    {
+      "action": "external_directory",
+      "resource": "~/.config/opencode/skills/*",
+      "effect": "allow",
     },
-    // "edit": "deny"
-    "external_directory": {
-      "~/.config/opencode/skills/*": "allow",
-      "/tmp/*": "allow",
-    },
-    "read": {
-      "*": "allow",
-      "*.env": "deny",
-      "*.env.*": "deny",
-    },
+    { "action": "external_directory", "resource": "/tmp/*", "effect": "allow" },
+    { "action": "read", "resource": "*", "effect": "allow" },
+    { "action": "read", "resource": "*.env", "effect": "deny" },
+    { "action": "read", "resource": "*.env.*", "effect": "deny" },
+  ],
+  // 只固定内置 subagent 的模型和思考强度，其余（提示词、权限、描述）保持内置不变。
+  // 注意：别改写成 agents/explore.md —— Markdown 正文会顶掉 explore 内置的 system 提示词。
+  "agents": {
+    "explore": { "model": "magpie/group/flash" },
+    "general": { "model": "magpie/group/pro" },
   },
   // "plugins": ["superpowers@git+https://github.com/obra/superpowers.git"],
 }

@@ -1,10 +1,11 @@
-# important rules
+# AGENTS.md
 
-- 在subagent选用模型时，使用minimax-m4，禁止使用deepseek-v4-pro。不建议使用免费模型。
-- 关于python相关内容，一律用uv管理环境。
-- 禁止使用系统的`python`, `python3`, `pip`, `pip3`命令，只允许使用`uv`来执行python命令和运行python代码，使用`uv add`, `uv remove`等命令 instead of with `pip`。
-- 使用`basedpyright`来检查python代码，使用`pytest`来运行测试。
+## Python
 
-# 交互rule
+- 所有 Python 操作都通过 uv 完成：环境 `uv init` / `uv sync`，依赖 `uv add` / `uv remove`，运行 `uv run ...`，一次性工具 `uvx`。
+- 用 `uv run basedpyright` 检查代码，用 `uv run pytest` 运行测试。
+- 拿不准的用法查 `uv <子命令> --help`。
 
-与用户交谈用中文
+## 交流
+
+- 与用户交谈用中文。
