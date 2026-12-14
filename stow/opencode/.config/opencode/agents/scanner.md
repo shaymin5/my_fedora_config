@@ -3,6 +3,7 @@ description: 快速扫描目录结构、提取接口定义或查找配置项
 mode: subagent
 model: magpie/group/flash
 permissions:
+  - { action: subagent, resource: "*", effect: deny }
   - { action: edit, resource: "*", effect: deny }
 ---
 

@@ -102,11 +102,20 @@
     { "action": "read", "resource": "*.env", "effect": "deny" },
     { "action": "read", "resource": "*.env.*", "effect": "deny" },
   ],
-  // 只固定内置 subagent 的模型和思考强度，其余（提示词、权限、描述）保持内置不变。
+  // 只固定内置 subagent 的模型（explore/general 的提示词、描述保持内置不变）；
+  // general 额外放开了 subagent 权限，见下方。
   // 注意：别改写成 agents/explore.md —— Markdown 正文会顶掉 explore 内置的 system 提示词。
   "agents": {
     "explore": { "model": "magpie/group/flash" },
-    "general": { "model": "magpie/group/pro" },
+    // general 内置策略是禁止开子代理；这里覆盖为「只允许 scanner」。
+    // 最后一条命中的规则生效，所以先全禁再针对 scanner 放行。
+    "general": {
+      "model": "magpie/group/pro",
+      "permissions": [
+        { "action": "subagent", "resource": "*", "effect": "deny" },
+        { "action": "subagent", "resource": "scanner", "effect": "allow" },
+      ],
+    },
   },
   // "plugins": ["superpowers@git+https://github.com/obra/superpowers.git"],
 }
