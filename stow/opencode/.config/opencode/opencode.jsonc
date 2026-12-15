@@ -102,20 +102,18 @@
     { "action": "read", "resource": "*.env", "effect": "deny" },
     { "action": "read", "resource": "*.env.*", "effect": "deny" },
   ],
-  // 只固定内置 subagent 的模型（explore/general 的提示词、描述保持内置不变）；
-  // general 额外放开了 subagent 权限，见下方。
-  // 注意：别改写成 agents/explore.md —— Markdown 正文会顶掉 explore 内置的 system 提示词。
+  // scout / survey 已归档到 disable_agents/，不再加载；explore 恢复内置能力。
+  // general 不写死 model：默认跟随调用方（通常是 pro），
+  // 父代理派发时可以用 model 参数改选 magpie/group/flash 跑更便宜的实例。
   "agents": {
     "explore": { "model": "magpie/group/flash" },
-    // general 内置策略是禁止开子代理；这里覆盖为「只允许 scanner」。
-    // 最后一条命中的规则生效，所以先全禁再针对 scanner 放行。
+    // 不再覆盖 general 的 subagent 权限：保持内置的「禁止再派子代理」。
     "general": {
-      "model": "magpie/group/pro",
-      "permissions": [
-        { "action": "subagent", "resource": "*", "effect": "deny" },
-        { "action": "subagent", "resource": "scanner", "effect": "allow" },
-      ],
+      "description": "通用子代理：把过程中的大量中间上下文留在自己这边，只交回结论或成品（大规模检索、逐文件核对、反复试错、给用户制作供决策参考的原型样板等）。model 参数可选 magpie/group/pro（默认）或 magpie/group/flash（更快更省）。",
     },
   },
+  // 默认 subagent_depth 是 1，只允许「主会话 → 子代理」一层；
+  // general 内置禁止再派子代理，这里保留 2 只为以后放开时可用。
+  // "experimental": { "subagent_depth": 2 },
   // "plugins": ["superpowers@git+https://github.com/obra/superpowers.git"],
 }
