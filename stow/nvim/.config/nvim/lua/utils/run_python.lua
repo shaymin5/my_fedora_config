@@ -1,4 +1,5 @@
 -- utils/run_python.lua
+local project_root_module = require("utils.project_root")
 local M = {}
 
 -- 存储项目目录到 Python 终端实例的映射
@@ -8,14 +9,7 @@ M.python_id_counter = 200 -- 从 200 开始的 ID 范围
 
 -- 获取项目根目录
 function M.get_project_root()
-    -- 尝试获取git根目录
-    local git_root = vim.fn.system({ "git", "rev-parse", "--show-toplevel" })
-    if vim.v.shell_error == 0 then
-        return vim.trim(git_root)
-    end
-
-    -- 如果没有git，使用当前目录
-    return vim.fn.getcwd()
+    return project_root_module.get_project_root()
 end
 
 -- 计算目录的哈希值，用于生成固定ID

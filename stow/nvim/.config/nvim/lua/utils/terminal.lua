@@ -1,4 +1,5 @@
 -- utils/terminal.lua
+local project_root = require("utils.project_root")
 local M = {}
 
 -- 存储项目目录到终端实例的映射
@@ -17,14 +18,7 @@ end
 
 -- 获取项目根目录
 function M.get_project_root()
-    -- 尝试获取git根目录
-    local git_root = vim.fn.system({ "git", "rev-parse", "--show-toplevel" })
-    if vim.v.shell_error == 0 then
-        return vim.trim(git_root)
-    end
-
-    -- 如果没有git，使用当前目录
-    return vim.fn.getcwd()
+    return project_root.get_project_root()
 end
 
 -- 确保进入终端模式
