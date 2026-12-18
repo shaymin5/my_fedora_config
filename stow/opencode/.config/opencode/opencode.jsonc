@@ -91,13 +91,21 @@
     { "action": "shell", "resource": "pip3", "effect": "deny" },
     { "action": "shell", "resource": "pip3 *", "effect": "deny" },
     { "action": "shell", "resource": "rm -rf /", "effect": "deny" },
-    // { "action": "edit", "resource": "*", "effect": "deny" },
+
+    // read 全部放行；external_directory 会同时拦住读和写，所以这里放开，改由 edit 规则限制写外部路径
+    { "action": "external_directory", "resource": "*", "effect": "allow" },
+
+    // 编辑默认允许（项目内路径会规范化为相对路径，命中这里）
+    { "action": "edit", "resource": "*", "effect": "allow" },
+    // 工作区外的绝对路径默认询问，再放行例外目录
+    { "action": "edit", "resource": "/*", "effect": "ask" },
+    { "action": "edit", "resource": "/tmp/*", "effect": "allow" },
     {
-      "action": "external_directory",
+      "action": "edit",
       "resource": "~/.config/opencode/skills/*",
       "effect": "allow",
     },
-    { "action": "external_directory", "resource": "/tmp/*", "effect": "allow" },
+
     { "action": "read", "resource": "*", "effect": "allow" },
     { "action": "read", "resource": "*.env", "effect": "deny" },
     { "action": "read", "resource": "*.env.*", "effect": "deny" },
