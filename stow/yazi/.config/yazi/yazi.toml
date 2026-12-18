@@ -32,6 +32,9 @@ prepend_rules = [
   # Empty files (e.g. `touch new.docx`) are detected as `inode/x-empty`
   # by file/libmagic, so match document extensions as a fallback.
   { url = "*.{doc,docx,docm,dotx,dotm,odt,ott,rtf,fodt}", use = "doc" },
+  # HTML opens in Chrome, not Neovim; match by extension so empty/new
+  # files still work (same libmagic `inode/x-empty` issue as above).
+  { url = "*.{html,htm,xhtml}", use = "html" },
 ]
 rules = [
   # Excel (must come BEFORE the generic "text/*" rule below:
@@ -54,6 +57,11 @@ rules = [
   { mime = "application/oasis.opendocument.text-flat-xml", use = "doc" },
   { mime = "application/rtf", use = "doc" },
   { mime = "text/rtf", use = "doc" },
+
+  # HTML (must come BEFORE the generic "text/*" rule below, otherwise
+  # text/html would open in Neovim)
+  { mime = "text/html", use = "html" },
+  { mime = "application/xhtml+xml", use = "html" },
 
   { mime = "text/*", use = "edit" },
   { mime = "application/json", use = "edit" },
@@ -80,10 +88,12 @@ audio = [
   { run = 'mpv --force-window=yes %s', desc = "celluloid Audio", orphan = true },
 ]
 
-pdf = [{ run = 'evince %s', desc = "PDF Viewer", orphan = true }]
+pdf = [{ run = 'papers %s', desc = "GNOME Papers (PDF)", orphan = true }]
 
 excel = [{ run = 'libreoffice %s', desc = "LibreOffice Calc", orphan = true }]
 
 doc = [{ run = 'libreoffice %s', desc = "LibreOffice Writer", orphan = true }]
+
+html = [{ run = 'google-chrome-stable %s', desc = "Google Chrome", orphan = true }]
 
 open = [{ run = 'xdg-open %s', desc = "System Default", orphan = true }]
