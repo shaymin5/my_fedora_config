@@ -116,4 +116,7 @@
   // general 内置禁止再派子代理，这里保留 2 只为以后放开时可用。
   // "experimental": { "subagent_depth": 2 },
   // "plugins": ["superpowers@git+https://github.com/obra/superpowers.git"],
+  "websearch": {
+    "provider": "tavily",
+  },
 }
