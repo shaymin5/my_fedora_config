@@ -82,7 +82,7 @@ rules = [
 [opener]
 
 # Wrap Neovim so fcitx5 is switched back to English after quitting it.
-edit = [{ run = "kitty -e sh -c 'nvim \"$@\"; fcitx5-remote -c' _ %s", desc = "Neovim", block = true }]
+edit = [{ run = "kitty --class nvim -e sh -c 'nvim \"$@\"; fcitx5-remote -c' _ %s", desc = "Neovim", block = true }]
 
 image = [{ run = 'imv %s', desc = "Image Viewer (imv)", orphan = true }]
 
@@ -102,7 +102,7 @@ html = [{ run = 'google-chrome-stable %s', desc = "Google Chrome", orphan = true
 
 md = [
   { run = 'marktext %s', desc = "MarkText", orphan = true },
-  { run = "kitty -e sh -c 'nvim \"$@\"; fcitx5-remote -c' _ %s", desc = "Neovim", block = true },
+  { run = "kitty --class nvim -e sh -c 'nvim \"$@\"; fcitx5-remote -c' _ %s", desc = "Neovim", block = true },
 ]
 
 open = [{ run = 'xdg-open %s', desc = "System Default", orphan = true }]
