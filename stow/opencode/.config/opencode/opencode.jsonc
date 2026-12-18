@@ -99,6 +99,7 @@
     { "action": "edit", "resource": "*", "effect": "allow" },
     // 工作区外的绝对路径默认询问，再放行例外目录
     { "action": "edit", "resource": "/*", "effect": "ask" },
+    { "action": "edit", "resource": "~/*", "effect": "ask" },
     { "action": "edit", "resource": "/tmp/*", "effect": "allow" },
     {
       "action": "edit",
