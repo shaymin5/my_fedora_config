@@ -386,6 +386,12 @@ window-rule {
     open-floating true
 }
 
+// MarkText（用于打开 Markdown）默认最大化显示。
+window-rule {
+    match app-id=r#"^marktext$"#
+    open-maximized true
+}
+
 // Example: block out two password managers from screen capture.
 // (This example rule is commented out with a "/-" in front.)
 /-window-rule {
