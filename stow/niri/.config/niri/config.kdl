@@ -392,6 +392,12 @@ window-rule {
     open-maximized true
 }
 
+// Yazi 中打开的 Neovim（kitty --class nvim）默认最大化显示。
+window-rule {
+    match app-id=r#"^nvim$"#
+    open-maximized true
+}
+
 // Example: block out two password managers from screen capture.
 // (This example rule is commented out with a "/-" in front.)
 /-window-rule {
