@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+
+# 从.config拉取配置纳入stow管理，并按stow目录同步 script/stow.sh 的 packages 列表
+
+set -euo pipefail
+
+DOTFILES="$HOME/dotfiles/stow"
+STOW_SH="$HOME/dotfiles/script/stow.sh"
+
+usage() {
+    cat <<'EOF'
+Usage: build-stow-config <app1> [app2] ...
+
+把 ~/.config/<app> 移到 ~/dotfiles/stow/<app>/.config/<app> 并执行 stow，
+使 ~/.config/<app> 成为指向 dotfiles 的软链接；
+命令结束时会按 ~/dotfiles/stow/ 下的目录同步 ~/dotfiles/script/stow.sh 的 packages 列表。
+
+可在任意目录运行，不需要 sudo。
+
+Options:
+  -h, --help    显示本帮助
+
+Examples:
+  build-stow-config kitty
+  build-stow-config kitty yazi
+EOF
+}
+
+sync_packages() {
+    local entries="" name tmp
+    while IFS= read -r name; do
+        entries+="    $name"$'\n'
+    done < <(find "$DOTFILES" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | LC_ALL=C sort)
+
+    tmp="$(mktemp "$(dirname "$STOW_SH")/.stow.sh.XXXXXX")"
+    ENTRIES="$entries" awk '
+        BEGIN { entries = ENVIRON["ENTRIES"] }
+        /^packages=\(/ {
+            print
+            printf "%s", entries
+            in_pkg = 1
+            next
+        }
+        in_pkg && /^\)/ { in_pkg = 0 }
+        !in_pkg { print }
+    ' "$STOW_SH" > "$tmp"
+    cat "$tmp" > "$STOW_SH"
+    rm -f "$tmp"
+    echo
+    echo "Updated packages in: $STOW_SH"
+}
+
+if [ "$#" -eq 0 ]; then
+    usage
+    exit 1
+fi
+
+if [ "$1" = "-h" ] || [ "$1" = "--help" ]; then
+    usage
+    exit 0
+fi
+
+trap sync_packages EXIT
+
+for app in "$@"; do
+    SRC="$HOME/.config/$app"
+    PKG="$DOTFILES/$app"
+    DEST="$PKG/.config/$app"
+
+    echo
+    echo "==> Processing: $app"
+
+    # 检查 config 是否存在
+    if [ ! -e "$SRC" ]; then
+        echo "Config not found: $SRC"
+        continue
+    fi
+
+    # 已经是 symlink
+    if [ -L "$SRC" ]; then
+        echo "Already managed: $SRC"
+        continue
+    fi
+
+    # 创建 package 目录
+    mkdir -p "$PKG/.config"
+
+    # 防止覆盖
+    if [ -e "$DEST" ]; then
+        echo "Destination already exists: $DEST"
+        continue
+    fi
+
+    # 移动配置
+    echo "Moving config..."
+    mv "$SRC" "$DEST"
+
+    # 创建 symlink
+    echo "Stowing..."
+    stow \
+        --dir="$DOTFILES" \
+        --target="$HOME" \
+        "$app"
+
+    echo "Done: $app"
+done

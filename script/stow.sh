@@ -9,6 +9,7 @@ packages=(
     fcitx5
     fontconfig
     kitty
+    mihomo-party
     mise
     niri
     noctalia
