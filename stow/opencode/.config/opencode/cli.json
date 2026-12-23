@@ -14,5 +14,8 @@
     "sound": true,
     "volume": 0.3,
     "sound_pack": "opencode.default"
+  },
+  "theme": {
+    "name": "opencode"
   }
 }

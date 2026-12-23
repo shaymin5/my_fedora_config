@@ -57,6 +57,6 @@ vim.keymap.set("v", "<leader>r", function()
     vim.fn.feedkeys(":%s/" .. text .. "/", "n")
 end, { desc = "Replace substitute visual selection" })
 
--- 前进后退
-vim.keymap.set("n", "<C-,>", "<C-o>") -- back
-vim.keymap.set("n", "<C-.>", "<C-i>") -- forward
+-- 前进后退：Ctrl-I 后退，Ctrl-O 前进（显式映射 <C-i> 以与 ufo 的 <Tab>(折叠) 区分，需终端支持 CSI u）
+vim.keymap.set("n", "<C-i>", "<C-o>")
+vim.keymap.set("n", "<C-o>", "<C-i>")
